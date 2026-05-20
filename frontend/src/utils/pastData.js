@@ -29,7 +29,7 @@ import {
 } from '../constants/attendance'
 import { isMissedLesson, resolveLessonTimeRangeLabel } from '../constants/lessons'
 import { sumBillItemAmounts } from '../constants/billAdjustments'
-import { resolveAttendanceStudentName } from './attendanceDisplay'
+import { resolveAttendanceStudentName, buildEnrolledStudentByIdForClass } from './attendanceDisplay'
 
 /**
  * Best-effort parser for the lesson_date / lessonDate field, which is stored as
@@ -270,6 +270,12 @@ export function buildPastLessonStudentRows (lesson, lessonAttendances, students,
   const studentById = {}
   for (const s of studentList) studentById[s.id] = s
 
+  const enrolledStudentById = buildEnrolledStudentByIdForClass(
+    classId,
+    cls?.name,
+    studentList
+  )
+
   const lessonIsMissed = isMissedLesson(lesson)
   const ratePerHour = getClassRatePerHour(cls)
 
@@ -285,7 +291,11 @@ export function buildPastLessonStudentRows (lesson, lessonAttendances, students,
     const chargeable = !missed && isChargeableAttendance(a.status)
     const durationHours = getAttendanceDuration(a, lesson, cls)
     const feeCharged = missed ? 0 : (chargeable ? ratePerHour * durationHours : 0)
-    const studentName = resolveAttendanceStudentName(a, { studentById })
+    const studentName = resolveAttendanceStudentName(a, {
+      fullStudentById: studentById,
+      enrolledStudentById,
+      warnOnUnknown: false
+    })
 
     const rawRemark = a.remark ?? a.remarks ?? a.feedback ?? ''
     const remark = String(rawRemark).trim() || null

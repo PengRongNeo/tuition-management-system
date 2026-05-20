@@ -26,12 +26,31 @@ function normalizeBase(raw) {
   return s
 }
 
-const BASE = normalizeBase(
-  import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
-)
+function getApiBase () {
+  const normalized = normalizeBase(
+    import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || ''
+  )
+  if (!normalized) return ''
+  if (typeof window === 'undefined') return normalized
+  try {
+    if (new URL(normalized).origin === window.location.origin) {
+      console.warn(
+        '[api] VITE_API_BASE_URL is the same as this site. Using same-origin /api/* ' +
+          '(set BACKEND_API_URL on the frontend Vercel project to your Express backend origin, ' +
+          'or set VITE_API_BASE_URL to the backend URL only).'
+      )
+      return ''
+    }
+  } catch (_) {
+    /* leave normalized as-is if URL parse fails */
+  }
+  return normalized
+}
+
+const BASE = getApiBase()
 
 if (typeof window !== 'undefined') {
-  console.info('[api] API_BASE_URL =', BASE || '(empty — using Vite dev proxy)')
+  console.info('[api] API_BASE_URL =', BASE || '(empty — same-origin /api or Vite dev proxy)')
 }
 
 const TOKEN_KEY = 'tms_token'

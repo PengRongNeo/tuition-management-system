@@ -961,14 +961,34 @@
       </div>
 
       <div class="card card-chart">
-        <h2>{{ revenueChartTitle }}</h2>
-        <p class="card-subtitle">{{ revenueChartSubtitle }}</p>
+        <h2 class="revenue-chart-title-desktop">{{ revenueChartTitle }}</h2>
+        <h2 class="revenue-chart-title-mobile">{{ revenueMobileSectionTitle }}</h2>
+        <p class="card-subtitle revenue-chart-subtitle-desktop">{{ revenueChartSubtitle }}</p>
+        <p class="card-subtitle revenue-chart-subtitle-mobile">{{ revenueMobileSectionSubtitle }}</p>
         <div v-if="loading" class="loading">Loading...</div>
         <div v-else-if="revenueChartData.length === 0" class="loading">
           No revenue data yet.
         </div>
-        <div v-else class="chart-container">
-          <canvas ref="chartCanvas"></canvas>
+        <div v-else class="revenue-chart-body">
+          <div class="chart-container chart-container--desktop">
+            <canvas ref="chartCanvas"></canvas>
+          </div>
+          <div class="revenue-mobile-table-wrap">
+            <table class="table revenue-mobile-table">
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col" class="revenue-mobile-table-amount">Revenue</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in mobileRevenueTableRows" :key="row.key">
+                  <td>{{ row.monthLabel }}</td>
+                  <td class="revenue-mobile-table-amount">{{ formatCurrency(row.revenue) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
@@ -2839,6 +2859,63 @@ export default {
         : 'Grouped by Monday of each week'
     )
 
+    const revenueMobileSectionTitle = computed(() => {
+      const base = 'Monthly Revenue'
+      if (selectedTeacherId.value === 'all') return base
+      return `${base} — ${teacherFilterLabel.value}`
+    })
+
+    const revenueMobileSectionSubtitle = computed(() =>
+      dashboardPeriod.value === 'monthly'
+        ? 'Grouped by month (includes bill adjustments)'
+        : 'Grouped by month from lesson records'
+    )
+
+    const mobileRevenueTableRows = computed(() => {
+      const grouped = {}
+      for (const entry of getRevenueEntries()) {
+        const d = entry.lessonDate
+        const key = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`
+        if (!grouped[key]) {
+          const firstOfMonth = new Date(d.getFullYear(), d.getMonth(), 1)
+          grouped[key] = {
+            key,
+            monthLabel: firstOfMonth.toLocaleDateString('en-SG', {
+              month: 'short',
+              year: 'numeric'
+            }),
+            revenue: 0
+          }
+        }
+        grouped[key].revenue += entry.revenue
+      }
+      const now = new Date()
+      const currentKey = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}`
+      if (!grouped[currentKey]) {
+        const firstOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
+        grouped[currentKey] = {
+          key: currentKey,
+          monthLabel: firstOfMonth.toLocaleDateString('en-SG', {
+            month: 'short',
+            year: 'numeric'
+          }),
+          revenue: 0
+        }
+      }
+      const adj =
+        dashboardPeriod.value === 'monthly'
+          ? selectedTeacherId.value === 'all'
+            ? adjustmentTotalsByMonth.value
+            : adjustmentTotalsByMonthForTeacher.value
+          : null
+      return Object.values(grouped)
+        .map((g) => ({
+          ...g,
+          revenue: g.revenue + (adj ? adj[g.key] || 0 : 0)
+        }))
+        .sort((a, b) => b.key.localeCompare(a.key))
+    })
+
     const renderCurrentChart = () => {
       if (!chartCanvas.value) {
         if (chartInstance) {
@@ -2919,6 +2996,9 @@ export default {
       revenueChartData,
       revenueChartTitle,
       revenueChartSubtitle,
+      revenueMobileSectionTitle,
+      revenueMobileSectionSubtitle,
+      mobileRevenueTableRows,
       chartCanvas,
       classesBreakdown,
       attendanceBreakdown,
@@ -3077,6 +3157,61 @@ export default {
 
 .card-chart .chart-container { position: relative; max-width: 100%; min-height: 300px; margin-top: 8px; }
 .card-chart .card-subtitle { margin: 4px 0 12px; font-size: 0.8125rem; color: var(--color-text-muted); }
+
+.revenue-chart-title-mobile,
+.revenue-chart-subtitle-mobile,
+.revenue-mobile-table-wrap {
+  display: none;
+}
+
+.revenue-mobile-table {
+  width: 100%;
+  table-layout: fixed;
+  margin: 0;
+  border-collapse: collapse;
+}
+.revenue-mobile-table th,
+.revenue-mobile-table td {
+  border: 1px solid var(--color-border, #e2e8f0);
+  padding: 10px 12px;
+  vertical-align: middle;
+  word-break: break-word;
+}
+.revenue-mobile-table thead th {
+  background: var(--color-background, #f8fafc);
+  font-weight: 600;
+  font-size: 0.8125rem;
+  color: var(--color-text-muted, #64748b);
+}
+.revenue-mobile-table-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  width: 38%;
+}
+
+@media (max-width: 768px) {
+  .revenue-chart-title-desktop,
+  .revenue-chart-subtitle-desktop {
+    display: none;
+  }
+  .revenue-chart-title-mobile,
+  .revenue-chart-subtitle-mobile {
+    display: block;
+  }
+  .revenue-chart-subtitle-mobile {
+    margin-top: 0;
+  }
+  .chart-container--desktop {
+    display: none !important;
+  }
+  .revenue-mobile-table-wrap {
+    display: block;
+    margin-top: 8px;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+}
 .btn-sm { padding: 6px 12px; font-size: 0.8125rem; }
 
 /* Clickable summary cards */

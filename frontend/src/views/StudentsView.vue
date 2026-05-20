@@ -154,7 +154,7 @@
                       {{ student.name }}
                     </button>
                   </td>
-                  <td>{{ student.school || '-' }}</td>
+                  <td class="col-school">{{ student.school || '-' }}</td>
                   <td>{{ student.level || '-' }}</td>
                   <td>{{ student.parent_name || '-' }}</td>
                   <td>{{ student.parent_contact || '-' }}</td>
@@ -3302,11 +3302,103 @@ export default {
   .student-section-title { font-size: 1.0625rem; }
   .student-count-badge { font-size: 0.75rem; padding: 4px 10px; }
 
-  /* Sticky first/last columns on phones: keep them sticky but allow the
-     middle to scroll horizontally inside .students-table-scroll. */
-  .students-table { font-size: 0.8125rem; }
-  .students-table :deep(thead th),
-  .students-table :deep(tbody td) { padding: 10px 12px; }
+  .students-table-wrap {
+    margin-left: 0;
+    margin-right: 0;
+  }
+
+  .students-table-scroll {
+    overflow-x: hidden;
+  }
+
+  .students-table {
+    min-width: 0;
+    width: 100%;
+    font-size: 0.8125rem;
+    display: block;
+    border-collapse: separate;
+  }
+
+  .students-table :deep(thead) {
+    display: none;
+  }
+
+  .students-table :deep(tbody) {
+    display: block;
+  }
+
+  .students-table :deep(tbody tr) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min-content;
+    column-gap: 16px;
+    row-gap: 6px;
+    padding: 14px 0;
+    margin: 0;
+    border-bottom: 1px solid var(--color-border, #e2e8f0);
+    align-items: start;
+  }
+
+  .students-table :deep(tbody td) {
+    display: block;
+    padding: 0 !important;
+    border: none;
+    box-sizing: border-box;
+  }
+
+  .students-table :deep(tbody td:not(.col-name):not(.col-school):not(.col-actions)) {
+    display: none !important;
+  }
+
+  .students-table :deep(tbody td.col-name) {
+    grid-column: 1;
+    grid-row: 1;
+    position: static;
+    box-shadow: none;
+    min-width: 0;
+  }
+
+  .students-table :deep(tbody td.col-school) {
+    grid-column: 1;
+    grid-row: 2;
+    font-size: 0.875rem;
+    color: var(--color-text-muted, #64748b);
+    word-break: break-word;
+    min-width: 0;
+  }
+
+  .students-table :deep(tbody td.col-actions) {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: end;
+    align-self: start;
+    position: static;
+    box-shadow: none;
+    min-width: 0;
+    width: max-content;
+    max-width: 100%;
+    padding-left: 8px !important;
+  }
+
+  .students-table :deep(tbody tr:hover .col-name),
+  .students-table :deep(tbody tr:hover .col-actions) {
+    background: transparent;
+  }
+
+  .students-table :deep(.row-actions) {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .students-table :deep(.row-actions .btn) {
+    width: auto;
+    min-width: 112px;
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
 
   /* Fee modal & billing history modal: full-bleed on phones. */
   .fee-modal,

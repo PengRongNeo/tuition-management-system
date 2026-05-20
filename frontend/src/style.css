@@ -414,6 +414,11 @@ body {
    unchanged. Component-specific tweaks live in each view's scoped <style>.
    ----------------------------------------------------------------------- */
 @media (max-width: 768px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
   .container {
     padding: 16px 14px;
   }
@@ -448,12 +453,16 @@ body {
   /* Navbar: see Navbar.vue scoped style for the actual mobile layout. */
   .navbar {
     padding: 0 14px;
+    max-width: 100%;
+    box-sizing: border-box;
   }
   .navbar-content {
     flex-wrap: wrap;
     padding: 10px 0;
     min-height: auto;
     gap: 8px;
+    max-width: 100%;
+    box-sizing: border-box;
   }
 
   /* Cards: tighter padding so content has room on phones. */

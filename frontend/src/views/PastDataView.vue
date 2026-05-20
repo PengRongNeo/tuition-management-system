@@ -4,7 +4,7 @@
     <div class="container past-data-container">
       <header class="page-header">
         <h1>View Past Data</h1>
-        <p>Historical lesson records and monthly student fee tracking, from January {{ floorYear }} onwards.</p>
+        <p>Historical lesson records and monthly student fee tracking, from January {{ floorYear }} onwards. <strong>Past Classes</strong> defaults to lessons in the current calendar month — use the month menu to view others.</p>
       </header>
 
       <!-- ============== Section 1: Past Classes ============== -->
@@ -13,11 +13,28 @@
           <div>
             <h2 class="past-data-section-title">Past Classes</h2>
             <p class="past-data-section-sub">
-              Actual lesson records grouped by month. Revenue uses the same
-              chargeable-attendance × duration × hourly rate formula as the
-              "Fees This Month" column.
+              Lesson records for the month you select (defaults to this month).
+              Revenue uses the same chargeable-attendance × duration × hourly
+              rate formula as the "Fees This Month" column.
             </p>
           </div>
+          <div class="past-classes-filters">
+          <label class="teacher-filter">
+            <span class="teacher-filter-label">Month</span>
+            <select
+              v-model="pastClassesMonthFilter"
+              class="teacher-filter-select"
+              aria-label="Filter past classes by month"
+            >
+              <option
+                v-for="opt in pastClassesMonthOptions"
+                :key="opt.monthKey"
+                :value="opt.monthKey"
+              >
+                {{ opt.monthLabel }}
+              </option>
+            </select>
+          </label>
           <label class="teacher-filter">
             <span class="teacher-filter-label">Teacher</span>
             <select
@@ -31,6 +48,7 @@
               </option>
             </select>
           </label>
+          </div>
         </div>
 
         <div v-if="loading" class="past-data-state">Loading past lesson records…</div>
@@ -39,13 +57,20 @@
           v-else-if="filteredLessonMonthGroups.length === 0"
           class="past-data-state past-data-empty"
         >
-          <p v-if="selectedTeacherId">
-            No past lessons for this teacher in the selected period.
-          </p>
-          <p v-else>
-            No past lesson records yet. Once classes start being submitted,
-            they'll appear here grouped by month.
-          </p>
+          <template v-if="!hasAnyPastLessons">
+            <p>
+              No past lesson records yet. Once classes start being submitted,
+              they'll appear here — use <strong>Month</strong> to switch period.
+            </p>
+          </template>
+          <template v-else>
+            <p v-if="selectedTeacherId">
+              No lessons in {{ pastClassesMonthFilterLabel }} for this teacher.
+            </p>
+            <p v-else>
+              No lessons in {{ pastClassesMonthFilterLabel }}.
+            </p>
+          </template>
         </div>
         <div v-else class="past-data-month-list">
           <article
@@ -141,7 +166,30 @@
         >
           No student fee records yet for this period.
         </div>
-        <div v-else class="fees-table-wrapper" role="region" aria-label="Student monthly fees">
+        <div v-else class="fees-student-fees-block">
+          <div class="fees-student-search-wrap">
+            <input
+              id="past-fees-student-search"
+              v-model="studentSearch"
+              type="search"
+              class="fees-student-search-input"
+              placeholder="Search student name..."
+              autocomplete="off"
+              aria-label="Search student name"
+            />
+          </div>
+          <div
+            v-if="filteredStudents.length === 0"
+            class="past-data-state past-data-empty fees-student-search-empty"
+          >
+            No students match your search.
+          </div>
+          <div
+            v-else
+            class="fees-table-wrapper"
+            role="region"
+            aria-label="Student monthly fees"
+          >
           <table class="fees-table">
             <thead>
               <tr>
@@ -157,7 +205,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in studentRows" :key="row.studentId">
+              <tr v-for="row in filteredStudents" :key="row.studentId">
                 <th scope="row" class="fees-td-student">
                   {{ row.studentName }}
                 </th>
@@ -205,6 +253,7 @@
               </tr>
             </tbody>
           </table>
+          </div>
         </div>
       </section>
     </div>
@@ -397,7 +446,7 @@
                       :key="row.key"
                     >
                       <td>
-                        <div class="past-edit-name">{{ row.studentName }}</div>
+                        <div class="past-edit-name">{{ pastEditAttendanceRowDisplayName(row) }}</div>
                         <span v-if="row.isMakeup" class="past-edit-makeup-badge">Makeup</span>
                         <div v-if="row.meta" class="past-edit-student-meta">{{ row.meta }}</div>
                       </td>
@@ -441,7 +490,7 @@
                           type="text"
                           class="past-edit-remark-input"
                           placeholder="Optional"
-                          :aria-label="'Remark for ' + row.studentName"
+                          :aria-label="'Remark for ' + pastEditAttendanceRowDisplayName(row)"
                         >
                       </td>
                       <td>
@@ -469,7 +518,7 @@
                   class="past-edit-student-card"
                 >
                   <div class="past-edit-card-header">
-                    <span class="past-edit-card-name">{{ row.studentName }}</span>
+                    <span class="past-edit-card-name">{{ pastEditAttendanceRowDisplayName(row) }}</span>
                     <span v-if="row.isMakeup" class="past-edit-makeup-badge">Makeup</span>
                   </div>
                   <p v-if="row.meta" class="past-edit-card-meta">{{ row.meta }}</p>
@@ -675,9 +724,10 @@ import {
   groupLessonSummariesByMonth,
   buildStudentMonthlyFees,
   defaultPastDataMonthFloor,
-  getMonthLabelFromKey
+  getMonthLabelFromKey,
+  getMonthKeyFromDate
 } from '../utils/pastData'
-import { resolveAttendanceStudentName } from '../utils/attendanceDisplay'
+import { resolveAttendanceStudentName, buildEnrolledStudentByIdForClass } from '../utils/attendanceDisplay'
 
 const BILL_ADJ_COLLECTION = 'billAdjustments'
 
@@ -702,13 +752,16 @@ export default {
       isLoading,
       loadAdminData,
       refreshLessons,
-      refreshAttendance
+      refreshAttendance,
+      refreshStudents
     } = useAdminData()
 
     // ---------- core state ----------
     const error = ref('')
     const feeError = ref('')
     const selectedTeacherId = ref('')
+    const pastClassesMonthFilter = ref(getMonthKeyFromDate(new Date()))
+    const studentSearch = ref('')
 
     // Bill adjustments + payment status are loaded directly here so we don't
     // mutate StudentsView's state. Keys are `${studentId}_${monthKey}`.
@@ -794,6 +847,64 @@ export default {
       if (!cid) return null
       return classes.value.find((c) => c.id === cid) || null
     })
+
+    const pastEditAttendanceRowDisplayName = (row) => {
+      const classId =
+        lessonModalLessonDoc.value?.class_id ||
+        lessonModalLessonDoc.value?.classId ||
+        ''
+      const nm =
+        row.studentName && row.studentName !== 'Unknown'
+          ? row.studentName
+          : ''
+      const fullStudentById = Object.fromEntries(
+        (students.value || []).map((s) => [s.id, s])
+      )
+      const enrolledStudentById = buildEnrolledStudentByIdForClass(
+        classId,
+        resolvedClassForEdit.value?.name,
+        students.value || []
+      )
+      const att = {
+        student_id: row.studentId,
+        studentId: row.studentId,
+        ...(nm ? { studentName: nm, student_name: nm } : {})
+      }
+      return resolveAttendanceStudentName(att, {
+        fullStudentById,
+        enrolledStudentById,
+        warnOnUnknown: true
+      })
+    }
+
+    const pastResolvedAttendanceNameForSave = (row) => {
+      const classId =
+        lessonModalLessonDoc.value?.class_id ||
+        lessonModalLessonDoc.value?.classId ||
+        ''
+      const nm =
+        row.studentName && row.studentName !== 'Unknown'
+          ? row.studentName
+          : ''
+      const fullStudentById = Object.fromEntries(
+        (students.value || []).map((s) => [s.id, s])
+      )
+      const enrolledStudentById = buildEnrolledStudentByIdForClass(
+        classId,
+        resolvedClassForEdit.value?.name,
+        students.value || []
+      )
+      const att = {
+        student_id: row.studentId,
+        studentId: row.studentId,
+        ...(nm ? { studentName: nm, student_name: nm } : {})
+      }
+      return resolveAttendanceStudentName(att, {
+        fullStudentById,
+        enrolledStudentById,
+        warnOnUnknown: false
+      })
+    }
 
     const classDisplayName = computed(() => {
       if (resolvedClassForEdit.value?.name) return resolvedClassForEdit.value.name
@@ -908,6 +1019,12 @@ export default {
 
         lessonModalLessonDoc.value = { ...lessonDoc, id: lessonDoc.id || row.lessonId }
 
+        try {
+          await refreshStudents()
+        } catch (e) {
+          console.warn('[PastData] refreshStudents before lesson modal:', e)
+        }
+
         const classId = lessonDoc.class_id || lessonDoc.classId || ''
         const cls = classId
           ? classes.value.find((c) => c.id === classId)
@@ -932,8 +1049,13 @@ export default {
         const atts = (attendance.value || []).filter(
           (a) => (a.lesson_id || a.lessonId) === row.lessonId
         )
-        const studentById = Object.fromEntries(
+        const fullStudentById = Object.fromEntries(
           (students.value || []).map((s) => [s.id, s])
+        )
+        const enrolledStudentById = buildEnrolledStudentByIdForClass(
+          classId,
+          cls?.name,
+          students.value || []
         )
         editForm.attendanceRows = atts.map((att) => {
           const studentId = att.student_id || att.studentId || ''
@@ -950,7 +1072,11 @@ export default {
             key: `att-${att.id || 'row'}-${studentId || 'unknown'}`,
             attendanceId: att.id || null,
             studentId,
-            studentName: resolveAttendanceStudentName(att, { studentById }),
+            studentName: resolveAttendanceStudentName(att, {
+              fullStudentById,
+              enrolledStudentById,
+              warnOnUnknown: true
+            }),
             status,
             durationHours,
             isMakeup: Boolean(att.is_makeup ?? att.isMakeup),
@@ -1066,17 +1192,20 @@ export default {
         homework: editForm.homework || '',
         materials_link: editForm.materialsLink || '',
         remark: editForm.remark || '',
-        attendance: editForm.attendanceRows.map((row) => ({
-          id: row.attendanceId || undefined,
-          student_id: row.studentId,
-          student_name: row.studentName,
-          studentName: row.studentName,
-          status: row.status,
-          duration_hours: Number(row.durationHours),
-          is_makeup: Boolean(row.isMakeup),
-          remark: row.remark || '',
-          _remove: Boolean(row.shouldDelete)
-        }))
+        attendance: editForm.attendanceRows.map((row) => {
+          const nameForApi = pastResolvedAttendanceNameForSave(row)
+          return {
+            id: row.attendanceId || undefined,
+            student_id: row.studentId,
+            student_name: nameForApi,
+            studentName: nameForApi,
+            status: row.status,
+            duration_hours: Number(row.durationHours),
+            is_makeup: Boolean(row.isMakeup),
+            remark: row.remark || '',
+            _remove: Boolean(row.shouldDelete)
+          }
+        })
       }
 
       editLessonSaving.value = true
@@ -1168,7 +1297,7 @@ export default {
         key: `new-${makeupRowCounter.value}`,
         attendanceId: null,
         studentId: student.id,
-        studentName: student.name || 'Unknown',
+        studentName: student.name || student.displayName || '',
         status: ATTENDANCE_STATUSES.PRESENT,
         durationHours: classDefault,
         isMakeup: true,
@@ -1238,8 +1367,42 @@ export default {
       )
     })
 
+    const pastClassesMonthOptions = computed(() => {
+      const byKey = new Map()
+      for (const row of allLessonRows.value) {
+        if (row.monthKey) {
+          byKey.set(row.monthKey, getMonthLabelFromKey(row.monthKey))
+        }
+      }
+      const nowKey = getMonthKeyFromDate(new Date())
+      if (!byKey.has(nowKey)) {
+        byKey.set(nowKey, getMonthLabelFromKey(nowKey))
+      }
+      const floor = fromMonthKey.value || ''
+      const list = [...byKey.entries()]
+        .filter(([k]) => !floor || k >= floor)
+        .map(([monthKey, monthLabel]) => ({ monthKey, monthLabel }))
+        .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+      return list
+    })
+
+    const pastClassesMonthFilterLabel = computed(() =>
+      getMonthLabelFromKey(pastClassesMonthFilter.value)
+    )
+
+    const hasAnyPastLessons = computed(() => allLessonRows.value.length > 0)
+
+    const filteredLessonRowsForPastClasses = computed(() => {
+      const mk = pastClassesMonthFilter.value
+      let rows = filteredLessonRows.value
+      if (mk) {
+        rows = rows.filter((r) => r.monthKey === mk)
+      }
+      return rows
+    })
+
     const filteredLessonMonthGroups = computed(() =>
-      groupLessonSummariesByMonth(filteredLessonRows.value)
+      groupLessonSummariesByMonth(filteredLessonRowsForPastClasses.value)
     )
 
     // ---------- monthly student fees ----------
@@ -1335,6 +1498,15 @@ export default {
         (a.studentName || '').localeCompare(b.studentName || '', undefined, {
           sensitivity: 'base'
         })
+      )
+    })
+
+    const filteredStudents = computed(() => {
+      const rows = studentRows.value
+      const term = studentSearch.value.trim().toLowerCase()
+      if (!term) return rows
+      return rows.filter((r) =>
+        (r.studentName || '').toLowerCase().includes(term)
       )
     })
 
@@ -1509,8 +1681,14 @@ export default {
       selectedTeacherId,
       teacherOptions,
       filteredLessonMonthGroups,
+      pastClassesMonthFilter,
+      pastClassesMonthOptions,
+      pastClassesMonthFilterLabel,
+      hasAnyPastLessons,
       monthColumns,
       studentRows,
+      studentSearch,
+      filteredStudents,
       formatCurrency,
       formatSignedAmount,
       formatLessonDateShort,
@@ -1529,6 +1707,7 @@ export default {
       attendanceStatusOptions,
       durationOptions,
       visibleAttendanceRows,
+      pastEditAttendanceRowDisplayName,
       openLessonDetail,
       closeLessonDetail,
       saveLessonDetail,
@@ -1585,6 +1764,13 @@ export default {
   color: var(--color-text-muted, #64748b);
   max-width: 60ch;
   line-height: 1.5;
+}
+
+.past-classes-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
 }
 
 /* Reuses the dashboard's teacher-filter visual language. */
@@ -2206,6 +2392,46 @@ export default {
   font-variant-numeric: tabular-nums;
   color: var(--color-text, #0f172a);
   white-space: nowrap;
+}
+
+/* ----- student fees search (filters displayed rows only; data unchanged) ----- */
+.fees-student-fees-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fees-student-search-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fees-student-search-input {
+  width: 100%;
+  max-width: 320px;
+  padding: 10px 14px;
+  font-size: 0.9375rem;
+  color: var(--color-text, #0f172a);
+  background: #ffffff;
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 10px;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fees-student-search-input::placeholder {
+  color: var(--color-text-muted, #94a3b8);
+}
+
+.fees-student-search-input:focus {
+  border-color: var(--color-primary, #2563eb);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.fees-student-search-empty {
+  margin: 0;
 }
 
 /* ----- single pivoted fees table -----

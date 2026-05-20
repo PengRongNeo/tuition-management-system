@@ -331,7 +331,7 @@
                   >
                     <td>
                       <div class="edit-lesson-student-cell">
-                        <span>{{ row.studentName || 'Unknown' }}</span>
+                        <span>{{ editAttendanceRowDisplayName(row) }}</span>
                         <span v-if="row.isNew" class="edit-lesson-new-tag">NEW</span>
                       </div>
                       <div v-if="row.isMakeup && row.meta" class="edit-lesson-student-meta">
@@ -717,7 +717,12 @@ export default {
       }
     }
 
-    const viewLesson = (lesson) => {
+    const ensureFullStudentDirectoryForLessonModals = async () => {
+      await loadFullStudentDirectory()
+    }
+
+    const viewLesson = async (lesson) => {
+      await ensureFullStudentDirectoryForLessonModals()
       selectedLesson.value = lesson
     }
 
@@ -788,10 +793,57 @@ export default {
       )
     )
 
+    const enrolledStudentById = computed(() =>
+      Object.fromEntries(
+        (students.value || [])
+          .filter((r) => r.studentId)
+          .map((r) => [
+            r.studentId,
+            { name: r.name, studentName: r.name }
+          ])
+      )
+    )
+
     const attendanceRowDisplayName = (att) =>
       resolveAttendanceStudentName(att, {
-        studentById: directoryStudentById.value
+        fullStudentById: directoryStudentById.value,
+        enrolledStudentById: enrolledStudentById.value,
+        warnOnUnknown: true
       })
+
+    const editAttendanceRowDisplayName = (row) => {
+      const nm =
+        row.studentName && row.studentName !== 'Unknown'
+          ? row.studentName
+          : ''
+      const att = {
+        student_id: row.studentId,
+        studentId: row.studentId,
+        ...(nm ? { studentName: nm, student_name: nm } : {})
+      }
+      return resolveAttendanceStudentName(att, {
+        fullStudentById: directoryStudentById.value,
+        enrolledStudentById: enrolledStudentById.value,
+        warnOnUnknown: true
+      })
+    }
+
+    const resolvedAttendanceNameForSave = (row) => {
+      const nm =
+        row.studentName && row.studentName !== 'Unknown'
+          ? row.studentName
+          : ''
+      const att = {
+        student_id: row.studentId,
+        studentId: row.studentId,
+        ...(nm ? { studentName: nm, student_name: nm } : {})
+      }
+      return resolveAttendanceStudentName(att, {
+        fullStudentById: directoryStudentById.value,
+        enrolledStudentById: enrolledStudentById.value,
+        warnOnUnknown: false
+      })
+    }
 
     const studentsAvailableForEnrolmentPicker = computed(() => {
       const block = new Set([
@@ -819,7 +871,7 @@ export default {
       const rows = Array.isArray(lessonRecord?.attendance)
         ? lessonRecord.attendance
         : []
-      const studentById = directoryStudentById.value
+      const fullStudentById = directoryStudentById.value
       return rows.map((att) => {
         const studentId = att.student_id ?? att.studentId
         const isMakeupFlag = Boolean(att.is_makeup ?? att.isMakeup)
@@ -831,7 +883,11 @@ export default {
           key: `existing-${att.id || studentId || ++editRowCounter.value}`,
           attendanceId: att.id || null,
           studentId,
-          studentName: resolveAttendanceStudentName(att, { studentById }),
+          studentName: resolveAttendanceStudentName(att, {
+            fullStudentById,
+            enrolledStudentById: enrolledStudentById.value,
+            warnOnUnknown: true
+          }),
           status: normalizeAttendanceStatus(att.status) || ATTENDANCE_STATUSES.PRESENT,
           durationHours: resolveRowDuration(att, classDefault),
           isMakeup,
@@ -843,7 +899,8 @@ export default {
       })
     }
 
-    const openEditLessonRecord = (lesson) => {
+    const openEditLessonRecord = async (lesson) => {
+      await ensureFullStudentDirectoryForLessonModals()
       editLessonError.value = ''
       editLessonSuccess.value = false
       editingLessonId.value = lesson.id
@@ -954,7 +1011,7 @@ export default {
         key: `new-${++editRowCounter.value}`,
         attendanceId: null,
         studentId: student.id,
-        studentName: student.name,
+        studentName: student.name || student.displayName || '',
         status: ATTENDANCE_STATUSES.PRESENT,
         durationHours: classDefault,
         isMakeup: true,
@@ -1056,17 +1113,20 @@ export default {
         description: editLessonForm.description || '',
         homework: editLessonForm.homework || '',
         materials_link: editLessonForm.materialsLink || '',
-        attendance: editLessonForm.attendanceRows.map((row) => ({
-          id: row.attendanceId || undefined,
-          student_id: row.studentId,
-          student_name: row.studentName,
-          studentName: row.studentName,
-          status: row.status,
-          duration_hours: Number(row.durationHours),
-          is_makeup: Boolean(row.isMakeup),
-          remark: row.remark || '',
-          _remove: Boolean(row.shouldDelete)
-        }))
+        attendance: editLessonForm.attendanceRows.map((row) => {
+          const nameForApi = resolvedAttendanceNameForSave(row)
+          return {
+            id: row.attendanceId || undefined,
+            student_id: row.studentId,
+            student_name: nameForApi,
+            studentName: nameForApi,
+            status: row.status,
+            duration_hours: Number(row.durationHours),
+            is_makeup: Boolean(row.isMakeup),
+            remark: row.remark || '',
+            _remove: Boolean(row.shouldDelete)
+          }
+        })
       }
 
       editLessonSaving.value = true
@@ -1152,6 +1212,7 @@ export default {
       getPresentCount,
       getTotalCount,
       attendanceRowDisplayName,
+      editAttendanceRowDisplayName,
       getStatusBadgeClass,
       normalizeStatus,
       formatLessonRecordTiming,
