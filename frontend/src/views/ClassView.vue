@@ -544,6 +544,7 @@ import { api } from '../api'
 import { useRoute } from 'vue-router'
 import Navbar from '../components/Navbar.vue'
 import ClassStudentSearch from '../components/ClassStudentSearch.vue'
+import { useAdminData } from '../composables/useAdminData'
 import {
   ATTENDANCE_STATUSES,
   ATTENDANCE_STATUS_OPTIONS,
@@ -576,6 +577,18 @@ export default {
   },
   setup() {
     const route = useRoute()
+    const {
+      students: adminStudents,
+      loadAdminData,
+      refreshStudents,
+      refreshClasses,
+      refreshLessonsAttendancePeriods,
+      currentMonthKey
+    } = useAdminData()
+    const refreshLessons = () =>
+      refreshLessonsAttendancePeriods([currentMonthKey()])
+    const refreshAttendance = () =>
+      refreshLessonsAttendancePeriods([currentMonthKey()])
     const loading = ref(true)
     const lessonsLoading = ref(true)
     const classData = ref(null)
@@ -583,7 +596,7 @@ export default {
     const lessons = ref([])
     const selectedLesson = ref(null)
     const allStudents = ref({})
-    const fullStudentDirectory = ref([])
+    const fullStudentDirectory = computed(() => adminStudents.value || [])
     const showAddStudentsModal = ref(false)
     const stagedAddStudents = ref([])
     const enrolmentBulkSaving = ref(false)
@@ -657,17 +670,8 @@ export default {
       alert('Link copied to clipboard!')
     }
 
-    const loadFullStudentDirectory = async () => {
-      try {
-        const list = await api.get('/api/students')
-        fullStudentDirectory.value = list || []
-      } catch (e) {
-        console.error('Error loading students directory:', e)
-        fullStudentDirectory.value = []
-      }
-    }
-
-    const openAddStudentsModal = () => {
+    const openAddStudentsModal = async () => {
+      await loadAdminData({ needs: ['students'] })
       stagedAddStudents.value = []
       showAddStudentsModal.value = true
     }
@@ -691,7 +695,11 @@ export default {
           await api.post('/api/enrolments', { student_id: s.id, class_id: classId })
         }
         closeAddStudentsModal()
-        await loadClassData()
+        await Promise.all([
+          loadClassData(),
+          refreshStudents(),
+          refreshClasses()
+        ])
       } catch (e) {
         window.alert(e.message || 'Failed to add students')
       } finally {
@@ -709,7 +717,11 @@ export default {
       enrolmentActionId.value = row.enrolmentId
       try {
         await api.put(`/api/enrolments/${row.enrolmentId}`, { status: 'inactive' })
-        await loadClassData()
+        await Promise.all([
+          loadClassData(),
+          refreshStudents(),
+          refreshClasses()
+        ])
       } catch (e) {
         window.alert(e.message || 'Failed to remove')
       } finally {
@@ -718,7 +730,7 @@ export default {
     }
 
     const ensureFullStudentDirectoryForLessonModals = async () => {
-      await loadFullStudentDirectory()
+      await loadAdminData({ needs: ['students'] })
     }
 
     const viewLesson = async (lesson) => {
@@ -741,7 +753,7 @@ export default {
       deletingLessonId.value = lesson.id
       try {
         await api.delete(`/api/lessons/${lesson.id}`)
-        await reloadLessons()
+        await Promise.all([reloadLessons(), refreshLessons(), refreshAttendance()])
       } catch (err) {
         console.error('Error deleting lesson:', err)
         window.alert(err.message || 'Error deleting lesson record.')
@@ -1076,7 +1088,7 @@ export default {
         try {
           await api.put(`/api/lessons/${editingLessonId.value}`, payload)
           editLessonSuccess.value = true
-          await reloadLessons()
+          await Promise.all([reloadLessons(), refreshLessons(), refreshAttendance()])
           setTimeout(() => {
             editLessonSuccess.value = false
             showEditLessonModal.value = false
@@ -1135,7 +1147,7 @@ export default {
         editLessonSuccess.value = true
         // Reload the lessons list so the table and billing-adjacent views
         // reflect the updated attendance/duration.
-        await reloadLessons()
+        await Promise.all([reloadLessons(), refreshLessons(), refreshAttendance()])
         setTimeout(() => {
           editLessonSuccess.value = false
           showEditLessonModal.value = false
@@ -1194,9 +1206,11 @@ export default {
       }
     }
 
-    onMounted(() => {
-      loadClassData()
-      loadFullStudentDirectory()
+    onMounted(async () => {
+      await Promise.all([
+        loadAdminData({ needs: ['students'] }),
+        loadClassData()
+      ])
     })
 
     return {

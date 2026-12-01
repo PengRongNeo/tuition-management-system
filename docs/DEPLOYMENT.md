@@ -129,6 +129,11 @@ Railway and Render both accept this in the variable value. If you get “invalid
 - **“Missing Firebase Admin config”**  
   Ensure `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` are all set and that the private key uses `\n` and is in quotes.
 
+- **"Could not reach backend at https://your-frontend.vercel.app/api/…"**  
+  The frontend’s `VITE_API_BASE_URL` must **not** be the SPA’s own URL. Either:  
+  (1) Set it to the **backend** origin (e.g. `https://your-api.vercel.app`) and set `FRONTEND_ORIGIN` on the backend for CORS; or  
+  (2) Leave `VITE_API_BASE_URL` empty, and on the **frontend** Vercel project set `BACKEND_API_URL` to the backend origin so `frontend/api/[...path].js` can proxy same-origin `/api/*` requests.
+
 - **CORS errors in the browser**  
   Set `FRONTEND_ORIGIN` on the backend to the exact origin of your frontend (scheme + host + port if needed), e.g. `https://your-app.vercel.app`.
 

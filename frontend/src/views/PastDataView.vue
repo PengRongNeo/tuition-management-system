@@ -690,7 +690,7 @@
 
 <script>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
-import { collection, doc, getDoc, getDocs, setDoc } from 'firebase/firestore'
+import { collection, doc, getDoc, getDocs, setDoc, query, where } from 'firebase/firestore'
 import { db, auth } from '../firebase'
 import { api } from '../api'
 import Navbar from '../components/Navbar.vue'
@@ -742,18 +742,26 @@ export default {
   name: 'PastDataView',
   components: { Navbar },
   setup () {
+    const PAST_DATA_KEYS = [
+      'students',
+      'classes',
+      'teachers'
+    ]
     const {
       students,
       classes,
       teachers,
       lessons,
       attendance,
-      isLoaded,
-      isLoading,
+      hasLoadedKeys,
+      hasLoadedLessonMonths,
       loadAdminData,
-      refreshLessons,
-      refreshAttendance,
-      refreshStudents
+      loadLessonsAttendanceForMonths,
+      listMonthKeysInclusive,
+      currentMonthKey,
+      refreshLessonsAttendancePeriods,
+      refreshStudents,
+      periodLoading: periodDataLoading
     } = useAdminData()
 
     // ---------- core state ----------
@@ -773,6 +781,21 @@ export default {
 
     const fromMonthKey = computed(() => defaultPastDataMonthFloor())
     const floorYear = computed(() => Number(fromMonthKey.value.slice(0, 4)))
+    const pastMonthKeys = computed(() =>
+      listMonthKeysInclusive(fromMonthKey.value, currentMonthKey())
+    )
+    const isLoaded = computed(
+      () =>
+        hasLoadedKeys(PAST_DATA_KEYS) &&
+        hasLoadedLessonMonths(pastMonthKeys.value)
+    )
+    const isLoading = computed(
+      () => !isLoaded.value || periodDataLoading.value
+    )
+    const refreshLessons = () =>
+      refreshLessonsAttendancePeriods(pastMonthKeys.value)
+    const refreshAttendance = () =>
+      refreshLessonsAttendancePeriods(pastMonthKeys.value)
 
     const loading = computed(
       () => (isLoading.value && !isLoaded.value) || adjLoading.value || paymentsLoading.value
@@ -1603,7 +1626,16 @@ export default {
           billAdjustmentsByKey.value = {}
           return
         }
-        const snap = await getDocs(collection(db, BILL_ADJ_COLLECTION))
+        // Scope to visible past-data window (fromMonthKey through end of current year).
+        const fromKey = fromMonthKey.value
+        const now = new Date()
+        const toKey = `${now.getFullYear()}-12`
+        const adjQ = query(
+          collection(db, BILL_ADJ_COLLECTION),
+          where('monthKey', '>=', fromKey),
+          where('monthKey', '<=', toKey)
+        )
+        const snap = await getDocs(adjQ)
         const next = {}
         snap.forEach((d) => {
           const data = d.data()
@@ -1624,7 +1656,9 @@ export default {
       } catch (e) {
         console.error('[PastData] loadAllBillAdjustments:', e)
         feeError.value =
-          e?.message || 'Failed to load bill adjustments. Fee totals may be missing extras.'
+          e?.message ||
+          'Failed to load bill adjustments. Fee totals may be missing extras. ' +
+            'If this is an index error, create the composite index for billAdjustments (monthKey ASC).'
       } finally {
         adjLoading.value = false
       }
@@ -1638,7 +1672,15 @@ export default {
           paymentStatusMap.value = {}
           return
         }
-        const snap = await getDocs(collection(db, STUDENT_PAYMENTS_COLLECTION))
+        const fromKey = fromMonthKey.value
+        const now = new Date()
+        const toKey = `${now.getFullYear()}-12`
+        const payQ = query(
+          collection(db, STUDENT_PAYMENTS_COLLECTION),
+          where('monthKey', '>=', fromKey),
+          where('monthKey', '<=', toKey)
+        )
+        const snap = await getDocs(payQ)
         const patch = {}
         snap.forEach((d) => {
           const row = normalizePaymentDoc(d.data())
@@ -1649,7 +1691,9 @@ export default {
       } catch (e) {
         console.error('[PastData] loadAllStudentPayments:', e)
         feeError.value =
-          e?.message || 'Failed to load payment status. Tick / cross may be out of date.'
+          e?.message ||
+          'Failed to load payment status. Tick / cross may be out of date. ' +
+            'If this is an index error, create the composite index for studentPayments (monthKey ASC).'
       } finally {
         paymentsLoading.value = false
       }
@@ -1658,7 +1702,8 @@ export default {
     onMounted(async () => {
       window.addEventListener('keydown', onLessonModalKeydown)
       try {
-        await loadAdminData()
+        await loadAdminData({ needs: PAST_DATA_KEYS })
+        await loadLessonsAttendanceForMonths(pastMonthKeys.value)
       } catch (e) {
         console.error('[PastData] loadAdminData failed:', e)
         error.value =

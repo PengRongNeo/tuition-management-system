@@ -1,0 +1,65 @@
+{
+  "top_js": [
+    {
+      "file": "index-B6knumLm.js",
+      "bytes": 649230,
+      "kb": 634.0
+    },
+    {
+      "file": "DashboardView-CdQhZMz7.js",
+      "bytes": 271707,
+      "kb": 265.3
+    },
+    {
+      "file": "StudentsView-C5WuKi0R.js",
+      "bytes": 81671,
+      "kb": 79.8
+    },
+    {
+      "file": "PastDataView-BKrmdADu.js",
+      "bytes": 40387,
+      "kb": 39.4
+    },
+    {
+      "file": "ClassView-uTJQDOdT.js",
+      "bytes": 27568,
+      "kb": 26.9
+    },
+    {
+      "file": "ClassesView-ChnyWweY.js",
+      "bytes": 21678,
+      "kb": 21.2
+    },
+    {
+      "file": "LessonSubmissionView-CUvSetJC.js",
+      "bytes": 18541,
+      "kb": 18.1
+    },
+    {
+      "file": "TeachersView-cD6H7KHw.js",
+      "bytes": 12609,
+      "kb": 12.3
+    },
+    {
+      "file": "ClassStudentSearch-Duw9RB-U.js",
+      "bytes": 2665,
+      "kb": 2.6
+    },
+    {
+      "file": "studentStatus-CbcOef-7.js",
+      "bytes": 2463,
+      "kb": 2.4
+    },
+    {
+      "file": "Navbar-ClS4gVHa.js",
+      "bytes": 2048,
+      "kb": 2.0
+    },
+    {
+      "file": "LoginView-B1TGiSTs.js",
+      "bytes": 1976,
+      "kb": 1.9
+    }
+  ],
+  "total_js_kb": 1110.0
+}

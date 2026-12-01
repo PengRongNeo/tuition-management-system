@@ -555,6 +555,7 @@ app.post('/api/public/lesson-submit', async (req, res) => {
     // specify one.
     let className = ''
     let classDefaultDuration = 2
+    let classRatePerHour = 0
     try {
       const classDoc = await db.collection('classes').doc(classId).get()
       if (classDoc.exists) {
@@ -562,8 +563,12 @@ app.post('/api/public/lesson-submit', async (req, res) => {
         className = cd.name || ''
         const dur = Number(cd.default_duration_hours)
         if (Number.isFinite(dur) && dur > 0) classDefaultDuration = dur
+        classRatePerHour = resolveHourlyRate(cd)
       }
     } catch (_) { /* non-fatal */ }
+
+    const rateFields = rateSnapshotFields(classRatePerHour)
+    const mkFields = monthKeyFields(lessonDate)
 
     const lessonRef = await db.collection('lessons').add({
       // Snake_case is the canonical shape; camelCase mirrors are written for
@@ -576,6 +581,8 @@ app.post('/api/public/lesson-submit', async (req, res) => {
       teacherId,
       lesson_date: lessonDate,
       lessonDate,
+      ...mkFields,
+      ...rateFields,
       lesson_timing: timingTrimmed,
       lessonTiming: timingTrimmed,
       description: description || '',
@@ -601,6 +608,10 @@ app.post('/api/public/lesson-submit', async (req, res) => {
         classId,
         student_id: studentId,
         studentId,
+        lesson_date: lessonDate,
+        lessonDate,
+        ...mkFields,
+        ...rateFields,
         status: att.status,
         remark: att.remark || '',
         duration_hours: duration,
@@ -637,6 +648,9 @@ async function buildMissedLessonAndAttendance (body) {
   const classDefaultDuration = Number(cd.default_duration_hours) > 0
     ? Number(cd.default_duration_hours)
     : 2
+  const classRatePerHour = resolveHourlyRate(cd)
+  const rateFields = rateSnapshotFields(classRatePerHour)
+  const mkFields = monthKeyFields(lessonDate)
   const st = (body.startTime ?? body.start_time ?? cd.start_time ?? '').toString()
   const en = (body.endTime ?? body.end_time ?? cd.end_time ?? '').toString()
   const teacherId = (
@@ -666,6 +680,8 @@ async function buildMissedLessonAndAttendance (body) {
     teacherId,
     lesson_date: lessonDate,
     lessonDate,
+    ...mkFields,
+    ...rateFields,
     ...(timingMissed
       ? { lesson_timing: timingMissed, lessonTiming: timingMissed }
       : {}),
@@ -701,6 +717,10 @@ async function buildMissedLessonAndAttendance (body) {
       classId,
       student_id: studentId,
       studentId,
+      lesson_date: lessonDate,
+      lessonDate,
+      ...mkFields,
+      ...rateFields,
       status: 'Missed',
       remark: '',
       duration_hours: classDefaultDuration,
@@ -772,18 +792,26 @@ app.get('/api/public/students-minimal', async (req, res) => {
 // --- Classes ---
 app.get('/api/classes', requireAuth, async (req, res) => {
   try {
-    const snap = await db.collection('classes').get()
-    const teachersSnap = await db.collection('teachers').get()
+    const [snap, teachersSnap, enrSnap] = await Promise.all([
+      db.collection('classes').get(),
+      db.collection('teachers').get(),
+      db.collection('enrolments').where('status', '==', 'active').get()
+    ])
     const teachers = Object.fromEntries(teachersSnap.docs.map(d => [d.id, d.data().name]))
+    const studentCountByClass = new Map()
+    for (const e of enrSnap.docs) {
+      const cid = e.data().class_id
+      if (!cid) continue
+      studentCountByClass.set(cid, (studentCountByClass.get(cid) || 0) + 1)
+    }
     const list = []
     for (const d of snap.docs) {
       const data = d.data()
-      const enrSnap = await db.collection('enrolments').where('class_id', '==', d.id).where('status', '==', 'active').get()
       list.push({
         id: d.id,
         ...data,
         teacherName: data.main_teacher_id ? teachers[data.main_teacher_id] : null,
-        studentCount: enrSnap.size
+        studentCount: studentCountByClass.get(d.id) || 0
       })
     }
     list.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
@@ -798,21 +826,25 @@ app.get('/api/classes/:id', requireAuth, async (req, res) => {
     const doc = await db.collection('classes').doc(req.params.id).get()
     if (!doc.exists) return res.status(404).json({ error: 'Not found' })
     const data = doc.data()
-    let teacherName = null
-    if (data.main_teacher_id) {
-      const t = await db.collection('teachers').doc(data.main_teacher_id).get()
-      if (t.exists) teacherName = t.data().name
-    }
     const enrSnap = await db.collection('enrolments').where('class_id', '==', req.params.id).get()
+    const studentIds = enrSnap.docs.map((e) => e.data().student_id).filter(Boolean)
+    const teacherPromise = data.main_teacher_id
+      ? db.collection('teachers').doc(data.main_teacher_id).get()
+      : Promise.resolve(null)
+    const [t, studentsById] = await Promise.all([
+      teacherPromise,
+      getDocsByIds('students', studentIds)
+    ])
+    const teacherName = t && t.exists ? t.data().name : null
     const students = []
     for (const e of enrSnap.docs) {
       const ed = e.data()
-      const s = await db.collection('students').doc(ed.student_id).get()
-      const sd = s.exists ? s.data() : {}
+      const sd = studentsById[ed.student_id] || {}
+      const hasStudent = Boolean(studentsById[ed.student_id])
       students.push({
         id: e.id,
         student_id: ed.student_id,
-        studentName: s.exists ? sd.name : 'Unknown',
+        studentName: hasStudent ? sd.name : 'Unknown',
         level: sd.level || '',
         school: sd.school || '',
         parent_contact: sd.parent_contact || '',
@@ -847,6 +879,28 @@ function resolveDefaultDurationHours(body) {
     body?.defaultDurationHours
   const n = Number(raw)
   return Number.isFinite(n) && n > 0 ? n : 2
+}
+
+/** YYYY-MM from a lesson date string (YYYY-MM-DD or longer). */
+function monthKeyFromLessonDate (lessonDate) {
+  const s = String(lessonDate || '').trim()
+  if (/^\d{4}-\d{2}/.test(s)) return s.slice(0, 7)
+  return ''
+}
+
+/**
+ * Snapshot fields written on new lessons / attendance so later class rate
+ * edits do not rewrite historical bills. Dual snake/camel for compatibility.
+ */
+function rateSnapshotFields (ratePerHour) {
+  const rate = Number(ratePerHour)
+  const n = Number.isFinite(rate) && rate >= 0 ? rate : 0
+  return { rate_per_hour: n, ratePerHour: n }
+}
+
+function monthKeyFields (lessonDate) {
+  const mk = monthKeyFromLessonDate(lessonDate)
+  return mk ? { month_key: mk, monthKey: mk } : {}
 }
 
 app.post('/api/classes', requireAuth, async (req, res) => {
@@ -1027,27 +1081,69 @@ app.delete('/api/teachers/:id', requireAuth, async (req, res) => {
   }
 })
 
+// --- Query helpers (bulk fetches; avoid N+1) ---
+const FIRESTORE_IN_LIMIT = 30
+
+async function getDocsByIds (collectionName, ids) {
+  const unique = [...new Set((ids || []).filter(Boolean))]
+  const map = {}
+  for (let i = 0; i < unique.length; i += FIRESTORE_IN_LIMIT) {
+    const chunk = unique.slice(i, i + FIRESTORE_IN_LIMIT)
+    const refs = chunk.map((id) => db.collection(collectionName).doc(id))
+    if (!refs.length) continue
+    const docs = await db.getAll(...refs)
+    for (const d of docs) {
+      if (d.exists) map[d.id] = d.data()
+    }
+  }
+  return map
+}
+
+async function queryWhereIn (collectionName, field, values) {
+  const unique = [...new Set((values || []).filter(Boolean))]
+  const docs = []
+  for (let i = 0; i < unique.length; i += FIRESTORE_IN_LIMIT) {
+    const chunk = unique.slice(i, i + FIRESTORE_IN_LIMIT)
+    if (!chunk.length) continue
+    const snap = await db.collection(collectionName).where(field, 'in', chunk).get()
+    docs.push(...snap.docs)
+  }
+  return docs
+}
+
 // --- Students ---
 app.get('/api/students', requireAuth, async (req, res) => {
   try {
-    const classesSnap = await db.collection('classes').get()
-    const classes = classesSnap.docs.map(d => ({ id: d.id, ...d.data() }))
-    const studentsSnap = await db.collection('students').get()
+    const [classesSnap, studentsSnap, enrSnap] = await Promise.all([
+      db.collection('classes').get(),
+      db.collection('students').get(),
+      db.collection('enrolments').where('status', '==', 'active').get()
+    ])
+    const classesById = new Map(
+      classesSnap.docs.map((d) => [d.id, { id: d.id, ...d.data() }])
+    )
+    const enrolmentsByStudent = new Map()
+    for (const e of enrSnap.docs) {
+      const ed = e.data()
+      const sid = ed.student_id
+      if (!sid) continue
+      if (!enrolmentsByStudent.has(sid)) enrolmentsByStudent.set(sid, [])
+      enrolmentsByStudent.get(sid).push({ id: e.id, ...ed })
+    }
     const list = []
     for (const d of studentsSnap.docs) {
       const data = d.data()
-      const enrSnap = await db.collection('enrolments').where('student_id', '==', d.id).where('status', '==', 'active').get()
       let totalRatePerLesson = 0
       const enrolledClasses = []
-      for (const e of enrSnap.docs) {
-        const ed = e.data()
-        const cls = classes.find(c => c.id === ed.class_id)
+      for (const ed of enrolmentsByStudent.get(d.id) || []) {
+        const cls = classesById.get(ed.class_id)
         if (cls) {
           const rate = Number(cls.rate_per_hour ?? cls.rate_per_lesson ?? cls.monthly_fee) || 0
           const duration = Number(cls.default_duration_hours) || 2
           totalRatePerLesson += rate
           enrolledClasses.push({
-            id: e.id,
+            id: ed.id,
+            classId: ed.class_id,
             className: cls.name,
             join_date: ed.join_date,
             ratePerHour: rate,
@@ -1190,7 +1286,9 @@ app.post('/api/enrolments', requireAuth, async (req, res) => {
     }
     const ref = await db.collection('enrolments').add({
       student_id,
+      studentId: student_id,
       class_id,
+      classId: class_id,
       join_date: admin.firestore.FieldValue.serverTimestamp(),
       status: 'active'
     })
@@ -1348,13 +1446,21 @@ app.put('/api/lessons/:id', requireAuth, async (req, res) => {
     const classId = body.class_id ?? body.classId ?? lessonData.class_id ?? lessonData.classId
 
     // Resolve class default duration for fallback on new attendance rows.
+    // Rate snapshot on the lesson is preserved unless missing (then backfill from class).
     let classDefaultDuration = 2
+    let classRatePerHour = Number(lessonData.rate_per_hour ?? lessonData.ratePerHour)
+    if (!Number.isFinite(classRatePerHour) || classRatePerHour < 0) classRatePerHour = 0
     if (classId) {
       try {
         const classDoc = await db.collection('classes').doc(classId).get()
         if (classDoc.exists) {
-          const dur = Number(classDoc.data().default_duration_hours)
+          const cd = classDoc.data()
+          const dur = Number(cd.default_duration_hours)
           if (Number.isFinite(dur) && dur > 0) classDefaultDuration = dur
+          if (!(Number(lessonData.rate_per_hour ?? lessonData.ratePerHour) >= 0) ||
+              (lessonData.rate_per_hour == null && lessonData.ratePerHour == null)) {
+            classRatePerHour = resolveHourlyRate(cd)
+          }
         }
       } catch (_) { /* non-fatal */ }
     }
@@ -1365,7 +1471,16 @@ app.put('/api/lessons/:id', requireAuth, async (req, res) => {
       update[camel] = value
     }
     if (body.lesson_date !== undefined || body.lessonDate !== undefined) {
-      assignBoth('lesson_date', 'lessonDate', body.lesson_date ?? body.lessonDate ?? '')
+      const ld = body.lesson_date ?? body.lessonDate ?? ''
+      assignBoth('lesson_date', 'lessonDate', ld)
+      const mk = monthKeyFromLessonDate(ld)
+      if (mk) {
+        assignBoth('month_key', 'monthKey', mk)
+      }
+    }
+    // Never overwrite an existing rate snapshot from a live class rate edit.
+    if (lessonData.rate_per_hour == null && lessonData.ratePerHour == null) {
+      Object.assign(update, rateSnapshotFields(classRatePerHour))
     }
     if (body.lesson_timing !== undefined || body.lessonTiming !== undefined) {
       const t = (body.lesson_timing ?? body.lessonTiming ?? '').toString().trim()
@@ -1451,6 +1566,18 @@ app.put('/api/lessons/:id', requireAuth, async (req, res) => {
           updatedAt: admin.firestore.FieldValue.serverTimestamp()
         })
       } else {
+        const lessonDateVal =
+          update.lesson_date ??
+          lessonData.lesson_date ??
+          lessonData.lessonDate ??
+          ''
+        const snapRate =
+          Number(
+            lessonData.rate_per_hour ??
+              lessonData.ratePerHour ??
+              update.rate_per_hour ??
+              classRatePerHour
+          ) || 0
         const newRef = db.collection('attendance').doc()
         batch.set(newRef, {
           lesson_id: lessonId,
@@ -1459,6 +1586,10 @@ app.put('/api/lessons/:id', requireAuth, async (req, res) => {
           classId: classId || null,
           student_id: studentId,
           studentId: studentId,
+          lesson_date: lessonDateVal,
+          lessonDate: lessonDateVal,
+          ...monthKeyFields(lessonDateVal),
+          ...rateSnapshotFields(snapRate),
           status: row.status,
           remark,
           duration_hours: duration,
@@ -1488,9 +1619,12 @@ app.get('/api/classes/:id/lessons', requireAuth, async (req, res) => {
     // Query by both field name conventions and merge. Done WITHOUT an orderBy so
     // that no composite index is required and docs that happen to be missing
     // `created_at` are still returned. Sorting happens in memory below.
-    const [snakeSnap, camelSnap] = await Promise.all([
+    const [snakeSnap, camelSnap, classDoc, teachersSnap, enrSnap] = await Promise.all([
       db.collection('lessons').where('class_id', '==', classId).get(),
-      db.collection('lessons').where('classId', '==', classId).get()
+      db.collection('lessons').where('classId', '==', classId).get(),
+      db.collection('classes').doc(classId).get(),
+      db.collection('teachers').get(),
+      db.collection('enrolments').where('class_id', '==', classId).get()
     ])
     const lessonDocs = []
     const seen = new Set()
@@ -1500,33 +1634,66 @@ app.get('/api/classes/:id/lessons', requireAuth, async (req, res) => {
       lessonDocs.push(d)
     }
 
-    const classDoc = await db.collection('classes').doc(classId).get()
     const className = classDoc.exists ? classDoc.data().name : 'Unknown'
-    const teachersSnap = await db.collection('teachers').get()
     const teachers = Object.fromEntries(teachersSnap.docs.map(d => [d.id, d.data().name]))
-    const studentsSnap = await db.collection('enrolments').where('class_id', '==', classId).get()
-    const studentIds = studentsSnap.docs.map(d => d.data().student_id)
+    const enrolledStudentIds = enrSnap.docs.map(d => d.data().student_id).filter(Boolean)
+    const lessonIds = lessonDocs.map((d) => d.id)
+
+    // Bulk attendance for these lessons only (both legacy field names). Chunked by Firestore `in` limit.
+    const [attSnakeDocs, attCamelDocs] = await Promise.all([
+      queryWhereIn('attendance', 'lesson_id', lessonIds),
+      queryWhereIn('attendance', 'lessonId', lessonIds)
+    ])
+    const attendanceByLesson = new Map()
+    const seenAtt = new Set()
+    for (const att of [...attSnakeDocs, ...attCamelDocs]) {
+      if (seenAtt.has(att.id)) continue
+      seenAtt.add(att.id)
+      const ad = att.data()
+      const lid = ad.lesson_id ?? ad.lessonId
+      if (!lid) continue
+      if (!attendanceByLesson.has(lid)) attendanceByLesson.set(lid, [])
+      attendanceByLesson.get(lid).push(att)
+    }
+
+    const attendanceStudentIds = []
+    for (const docs of attendanceByLesson.values()) {
+      for (const att of docs) {
+        const ad = att.data()
+        const sid = ad.student_id ?? ad.studentId
+        if (sid) attendanceStudentIds.push(sid)
+      }
+    }
+    const studentsById = await getDocsByIds('students', [
+      ...enrolledStudentIds,
+      ...attendanceStudentIds
+    ])
     const studentsMap = {}
-    for (const id of studentIds) {
-      const s = await db.collection('students').doc(id).get()
-      if (s.exists) studentsMap[id] = s.data().name
+    for (const [id, data] of Object.entries(studentsById)) {
+      studentsMap[id] = data?.name || ''
     }
 
     const lessons = []
     for (const d of lessonDocs) {
       const data = d.data()
-      const attSnap = await db.collection('attendance').where('lesson_id', '==', d.id).get()
-      const attendance = attSnap.docs.map(att => {
+      const attDocs = attendanceByLesson.get(d.id) || []
+
+      const attendance = attDocs.map(att => {
         const ad = att.data()
+        const sid = ad.student_id ?? ad.studentId
+        // Prefer directory name (legacy behaviour), then names stored on the attendance doc.
+        const fromDoc = (ad.studentName || ad.student_name || '').trim()
+        const fromMap = (studentsMap[sid] || '').trim()
+        const studentName =
+          fromMap ||
+          fromDoc ||
+          'Unknown'
         return {
           id: att.id,
           ...ad,
-          student_id: ad.student_id ?? ad.studentId,
-          studentName:
-            studentsMap[ad.student_id ?? ad.studentId] ||
-            ad.studentName ||
-            ad.student_name ||
-            'Unknown',
+          student_id: sid,
+          studentId: sid,
+          studentName,
           duration_hours: ad.duration_hours ?? ad.durationHours ?? null,
           is_makeup: Boolean(ad.is_makeup ?? ad.isMakeup)
         }
@@ -1623,190 +1790,107 @@ function parseLessonDate(value) {
 }
 
 // --- Dashboard ---
+// Sole consumer (DashboardView) only uses `recentLessons`. Revenue / counts /
+// charts are computed on the frontend from useAdminData. Keep the previous
+// response keys for compatibility; unused aggregates are stubbed.
 app.get('/api/dashboard', requireAuth, async (req, res) => {
   try {
-    const [classesSnap, studentsSnap, lessonsAllSnap, attendanceAllSnap] = await Promise.all([
-      db.collection('classes').get(),
-      db.collection('students').get(),
-      db.collection('lessons').get(),
-      db.collection('attendance').get()
-    ])
-
-    const totalClasses = classesSnap.size
-    const totalStudents = studentsSnap.size
-
-    const classRateMap = {}
-    const classDefaultDurationMap = {}
-    classesSnap.docs.forEach(d => {
-      const data = d.data()
-      classRateMap[d.id] = Number(data.rate_per_hour ?? data.rate_per_lesson ?? data.monthly_fee) || 0
-      const dur = Number(data.default_duration_hours)
-      classDefaultDurationMap[d.id] = Number.isFinite(dur) && dur > 0 ? dur : 2
-    })
-
-    // Build lesson lookup: lesson_id -> { date, classId, ratePerHour, defaultDuration }
-    const lessonMap = {}
-    lessonsAllSnap.docs.forEach(d => {
-      const data = d.data()
-      const classId = data.class_id ?? data.classId
-      let ratePerHour = 0
-      let defaultDuration = 2
-      if (classId) {
-        if (classRateMap[classId] == null) {
-          console.warn('[dashboard] class not found for lesson', d.id, '(class_id:', classId, ')')
-        } else {
-          ratePerHour = classRateMap[classId]
-          defaultDuration = classDefaultDurationMap[classId] ?? 2
-        }
-      }
-      const lt = String(data.lesson_type ?? data.lessonType ?? '').toLowerCase()
-      const st = String(data.status ?? '').toLowerCase()
-      const isMissed = lt === 'missed' || st === 'missed'
-      lessonMap[d.id] = {
-        date: parseLessonDate(data.lesson_date ?? data.lessonDate) || parseLessonDate(data.created_at ?? data.createdAt),
-        classId,
-        ratePerHour,
-        defaultDuration,
-        isMissed
-      }
-    })
-
     const now = new Date()
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999)
-
-    // Revenue thus far = sum(chargeable attendance × rate_per_hour × duration_hours) up to today.
-    let revenueThusFar = 0
-    const chargeableEntries = []
-    attendanceAllSnap.docs.forEach(d => {
-      const data = d.data()
-      if (!isChargeableAttendanceStatus(data.status)) return
-      const lesson = lessonMap[data.lesson_id ?? data.lessonId]
-      if (!lesson) return
-      if (lesson.isMissed) return
-      if (lesson.date && lesson.date > endOfToday) return
-      const durationRaw = data.duration_hours ?? data.durationHours
-      const duration = Number.isFinite(Number(durationRaw)) && Number(durationRaw) > 0
-        ? Number(durationRaw)
-        : lesson.defaultDuration
-      const amount = (lesson.ratePerHour || 0) * duration
-      revenueThusFar += amount
-      if (lesson.date) chargeableEntries.push({ date: lesson.date, amount })
-    })
-
-    // Revenue grouped by week (Mon-Sun), keyed by the Monday of that week.
-    const mondayOfWeek = (date) => {
-      const d = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-      const dow = d.getDay() // Sun=0 .. Sat=6
-      const offset = dow === 0 ? -6 : 1 - dow
-      d.setDate(d.getDate() + offset)
-      d.setHours(0, 0, 0, 0)
-      return d
-    }
-    const weekBuckets = new Map()
-    for (const entry of chargeableEntries) {
-      if (!entry.date) continue
-      const monday = mondayOfWeek(entry.date)
-      const key = monday.getTime()
-      weekBuckets.set(key, (weekBuckets.get(key) || 0) + entry.amount)
-    }
-    const weekEntries = Array.from(weekBuckets.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([key, revenue]) => {
-        const monday = new Date(key)
-        return {
-          weekStartDate: monday.toISOString(),
-          weekLabel: monday.toLocaleDateString('en-SG', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric'
-          }),
-          revenue
-        }
-      })
-
-    // Revenue grouped by month (YYYY-MM). Always include the current month even
-    // if there has been no chargeable revenue yet so the chart has a trailing
-    // point for the ongoing period.
-    const monthBuckets = new Map()
-    for (const entry of chargeableEntries) {
-      if (!entry.date) continue
-      const mkey = `${entry.date.getFullYear()}-${String(entry.date.getMonth() + 1).padStart(2, '0')}`
-      monthBuckets.set(mkey, (monthBuckets.get(mkey) || 0) + entry.amount)
-    }
-    const currentMonthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
-    if (!monthBuckets.has(currentMonthKey)) {
-      monthBuckets.set(currentMonthKey, 0)
-    }
-    const monthEntries = Array.from(monthBuckets.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([key, revenue]) => {
-        const [y, m] = key.split('-').map(Number)
-        const firstOfMonth = new Date(y, m - 1, 1)
-        return {
-          monthKey: key,
-          monthLabel: firstOfMonth.toLocaleDateString('en-SG', {
-            month: 'short',
-            year: 'numeric'
-          }),
-          revenue
-        }
-      })
-    // Current week (Monday 00:00 .. Sunday 23:59:59.999).
     const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const dayOfWeek = startOfWeek.getDay()
     const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
     startOfWeek.setDate(startOfWeek.getDate() + diffToMonday)
     startOfWeek.setHours(0, 0, 0, 0)
-    const endOfWeek = new Date(startOfWeek)
-    endOfWeek.setDate(endOfWeek.getDate() + 6)
-    endOfWeek.setHours(23, 59, 59, 999)
 
-    // Classes This Week = lessons whose actual lesson_date falls in this week.
-    let weeklyClassesCount = 0
-    for (const lesson of Object.values(lessonMap)) {
-      if (!lesson.date) continue
-      if (lesson.date >= startOfWeek && lesson.date <= endOfWeek) {
-        weeklyClassesCount += 1
-      }
-    }
-
-    // Recent Lesson Submissions (newest first, by submission time).
     const startOfWeekTs = admin.firestore.Timestamp.fromDate(startOfWeek)
-    const lessonsSnap = await db.collection('lessons').where('created_at', '>=', startOfWeekTs).orderBy('created_at', 'desc').limit(10).get()
+    let lessonsSnap
+    try {
+      lessonsSnap = await db
+        .collection('lessons')
+        .where('created_at', '>=', startOfWeekTs)
+        .orderBy('created_at', 'desc')
+        .limit(10)
+        .get()
+    } catch (indexErr) {
+      // Fallback without composite index: scan recent docs in memory.
+      console.warn('[dashboard] created_at query failed, falling back:', indexErr.message)
+      const allSnap = await db.collection('lessons').get()
+      const filtered = allSnap.docs
+        .filter((d) => {
+          const ca = d.data().created_at ?? d.data().createdAt
+          if (!ca) return false
+          const ms = ca?.toDate ? ca.toDate().getTime() : Date.parse(ca)
+          return Number.isFinite(ms) && ms >= startOfWeek.getTime()
+        })
+        .sort((a, b) => {
+          const toMs = (d) => {
+            const ca = d.data().created_at ?? d.data().createdAt
+            if (!ca) return 0
+            return ca?.toDate ? ca.toDate().getTime() : (Date.parse(ca) || 0)
+          }
+          return toMs(b) - toMs(a)
+        })
+        .slice(0, 10)
+      lessonsSnap = { docs: filtered }
+    }
+
+    const lessonIds = lessonsSnap.docs.map((d) => d.id)
+    const classIds = [
+      ...new Set(
+        lessonsSnap.docs
+          .map((d) => d.data().class_id ?? d.data().classId)
+          .filter(Boolean)
+      )
+    ]
+    const teacherIds = [
+      ...new Set(
+        lessonsSnap.docs
+          .map((d) => d.data().teacher_id ?? d.data().teacherId)
+          .filter(Boolean)
+      )
+    ]
+
+    const [attSnakeDocs, attCamelDocs, classesById, teachersById] = await Promise.all([
+      queryWhereIn('attendance', 'lesson_id', lessonIds),
+      queryWhereIn('attendance', 'lessonId', lessonIds),
+      getDocsByIds('classes', classIds),
+      getDocsByIds('teachers', teacherIds)
+    ])
+
+    const attendanceByLesson = new Map()
+    const seenAtt = new Set()
+    for (const att of [...attSnakeDocs, ...attCamelDocs]) {
+      if (seenAtt.has(att.id)) continue
+      seenAtt.add(att.id)
+      const ad = att.data()
+      const lid = ad.lesson_id ?? ad.lessonId
+      if (!lid) continue
+      if (!attendanceByLesson.has(lid)) attendanceByLesson.set(lid, [])
+      attendanceByLesson.get(lid).push(ad)
+    }
+
     const recentLessons = []
-    const classIds = [...new Set(lessonsSnap.docs.map(d => d.data().class_id))]
-    const teacherIds = [...new Set(lessonsSnap.docs.map(d => d.data().teacher_id).filter(Boolean))]
-    const classesMap = {}
-    const teachersMap = {}
-    for (const id of classIds) {
-      const c = await db.collection('classes').doc(id).get()
-      if (c.exists) classesMap[id] = c.data().name
-    }
-    for (const id of teacherIds) {
-      const t = await db.collection('teachers').doc(id).get()
-      if (t.exists) teachersMap[id] = t.data().name
-    }
     for (const d of lessonsSnap.docs) {
       const data = d.data()
-      const attSnap = await db.collection('attendance').where('lesson_id', '==', d.id).get()
-      const attendance = attSnap.docs.map(a => a.data())
+      const cid = data.class_id ?? data.classId
+      const tid = data.teacher_id ?? data.teacherId
       recentLessons.push({
         id: d.id,
         ...data,
-        className: classesMap[data.class_id] || 'Unknown',
-        teacherName: data.teacher_id ? (teachersMap[data.teacher_id] || 'Unknown') : 'Unknown',
-        attendance
+        className: (cid && classesById[cid]?.name) || 'Unknown',
+        teacherName: tid ? (teachersById[tid]?.name || 'Unknown') : 'Unknown',
+        attendance: attendanceByLesson.get(d.id) || []
       })
     }
+
     res.json({
-      totalClasses,
-      totalStudents,
-      revenueThusFar,
-      // Alias kept for any older clients still reading the previous field name.
-      monthlyRevenue: revenueThusFar,
-      revenueByWeek: weekEntries,
-      revenueByMonth: monthEntries,
-      weeklyClassesCount,
+      totalClasses: 0,
+      totalStudents: 0,
+      revenueThusFar: 0,
+      monthlyRevenue: 0,
+      revenueByWeek: [],
+      revenueByMonth: [],
+      weeklyClassesCount: 0,
       recentLessons
     })
   } catch (e) {

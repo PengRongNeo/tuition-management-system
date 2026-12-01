@@ -1,0 +1,144 @@
+{
+  "meta": {
+    "authenticated": true,
+    "account": "admin1@gmail.com",
+    "passwordStored": false,
+    "apiHost": "tuition-management-system-ep1r.vercel.app",
+    "note": "Cold = full document reload with cache disabled. Warm = in-app soft navigation after useAdminData already loaded (HTTP warm). Full reload warm still ~23s due to /api/students."
+  },
+  "cold_full_reload_dev_median_ms": {
+    "Dashboard": {
+      "meaningful": 25596,
+      "runs": [
+        25596,
+        27530,
+        25490
+      ],
+      "apiMax_students": 23255,
+      "apiCalls": 4,
+      "firestoreRequests": 7,
+      "mainBottleneck": "/api/students ~23s on Vercel N+1"
+    },
+    "Classes": {
+      "meaningful": 23519,
+      "runs": [
+        22527,
+        23519,
+        23832
+      ],
+      "apiMax_students": 22987,
+      "apiCalls": 3,
+      "firestoreRequests": 5,
+      "mainBottleneck": "/api/students then /api/classes"
+    },
+    "Teachers": {
+      "meaningful": 22847,
+      "runs": [
+        24508,
+        22779,
+        22847
+      ],
+      "apiMax_students": 22260,
+      "apiCalls": 3,
+      "firestoreRequests": 5,
+      "mainBottleneck": "/api/students (even on Teachers page via useAdminData)"
+    },
+    "Students & Fees": {
+      "meaningful": 23787,
+      "runs": [
+        23792,
+        23787,
+        23024
+      ],
+      "apiMax_students": 22960,
+      "apiCalls": 3,
+      "firestoreRequests": 9,
+      "mainBottleneck": "/api/students + billAdjustments/payments firestore"
+    },
+    "View Past Data": {
+      "meaningful": 23062,
+      "runs": [
+        22952,
+        29850,
+        23062
+      ],
+      "apiMax_students": 22151,
+      "apiCalls": 3,
+      "firestoreRequests": 9,
+      "mainBottleneck": "/api/students + full payments/adjustments firestore"
+    },
+    "Class Details": {
+      "meaningful": 22841,
+      "runs": [
+        22635,
+        22841,
+        24232
+      ],
+      "apiMax_students": 22578,
+      "apiCalls": "5-6",
+      "studentsCalls": 2,
+      "extra": "/api/classes/:id/lessons ~10-20s",
+      "mainBottleneck": "Double /api/students (useAdminData + ClassView) + lessons N+1"
+    }
+  },
+  "warm_softnav_dev_median_ms": {
+    "Dashboard": {
+      "meaningful": 59,
+      "runs": [
+        59,
+        56,
+        1006
+      ],
+      "apiCalls": 0,
+      "dataFetchMs": 39
+    },
+    "Classes": {
+      "meaningful": 52,
+      "runs": [
+        103,
+        52,
+        52
+      ],
+      "apiCalls": 0
+    },
+    "Teachers": {
+      "meaningful": 53,
+      "runs": [
+        53,
+        53,
+        52
+      ],
+      "apiCalls": "0 (occasional late /api/dashboard noise)"
+    },
+    "Students & Fees": {
+      "meaningful": 221,
+      "runs": [
+        221,
+        70,
+        1018
+      ],
+      "firestoreRequests": 4,
+      "dataFetchMs": 75
+    },
+    "View Past Data": {
+      "meaningful": 129,
+      "runs": [
+        129,
+        67,
+        1011
+      ],
+      "firestoreRequests": 4,
+      "dataFetchMs": 71
+    },
+    "Class Details": {
+      "meaningful": 13947,
+      "runs": [
+        13947,
+        18006,
+        7005
+      ],
+      "apiCalls": "2-3",
+      "mainBottleneck": "ClassView still fetches /api/students and /lessons; bypasses cache"
+    }
+  }
+}

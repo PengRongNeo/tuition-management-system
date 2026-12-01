@@ -1,0 +1,113 @@
+{
+  "runs": 3,
+  "summary": [
+    {
+      "label": "getDocs(lessons)",
+      "medianMs": 93.8,
+      "runsMs": [
+        215.6,
+        86.9,
+        93.8
+      ],
+      "docs": 201
+    },
+    {
+      "label": "getDocs(attendance)",
+      "medianMs": 181.9,
+      "runsMs": [
+        300.8,
+        149.9,
+        181.9
+      ],
+      "docs": 568
+    },
+    {
+      "label": "getDocs(billAdjustments)",
+      "medianMs": 32.4,
+      "runsMs": [
+        63.5,
+        30,
+        32.4
+      ],
+      "docs": 4
+    },
+    {
+      "label": "getDocs(studentPayments)",
+      "medianMs": 87.9,
+      "runsMs": [
+        87.9,
+        86,
+        164.1
+      ],
+      "docs": 287
+    },
+    {
+      "label": "dashboard-dup lessons",
+      "medianMs": 137.8,
+      "runsMs": [
+        137.8,
+        169,
+        76.4
+      ],
+      "docs": 201
+    },
+    {
+      "label": "dashboard-dup attendance",
+      "medianMs": 149.5,
+      "runsMs": [
+        227.9,
+        132.6,
+        149.5
+      ],
+      "docs": 568
+    },
+    {
+      "label": "students N+1 enrolments (clean)",
+      "medianMs": 3594.2,
+      "runsMs": [
+        3594.2,
+        3640.5,
+        3565.6
+      ],
+      "queries": 89,
+      "enrDocs": 35,
+      "studentDocs": 89,
+      "estimatedReads": 96,
+      "note": "estimatedReads = sum(max(enr.size,1)) per student query; students collection read counted separately"
+    },
+    {
+      "label": "classes N+1 enrolments",
+      "medianMs": 428.2,
+      "runsMs": [
+        437.4,
+        351.3,
+        428.2
+      ],
+      "queries": 10,
+      "enrDocs": 35,
+      "classDocs": 10,
+      "estimatedReads": 35
+    },
+    {
+      "label": "core parallel lessons+attendance+classes+students+teachers",
+      "medianMs": 350.1,
+      "runsMs": [
+        359.2,
+        323.9,
+        350.1
+      ],
+      "docs": 870
+    },
+    {
+      "label": "core sequential same 5",
+      "medianMs": 461,
+      "runsMs": [
+        440.8,
+        461,
+        503.6
+      ],
+      "docs": 870
+    }
+  ],
+  "note": "Admin SDK timings from local machine; approximates server-side Firestore cost for known bottlenecks. Not browser page load."
+}

@@ -1,0 +1,9 @@
+{
+  "name": "tms-perf-baseline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}

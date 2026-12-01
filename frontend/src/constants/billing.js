@@ -49,12 +49,38 @@ export function isMakeupAttendance(attendanceItem) {
   return Boolean(attendanceItem?.isMakeup ?? attendanceItem?.is_makeup)
 }
 
+/**
+ * Prefer rates snapped onto attendance / lesson at write time so later class
+ * rate edits do not rewrite historical bills. Fall back to live class rate.
+ */
+export function getEffectiveRatePerHour (attendanceItem, lessonRecord, classObj) {
+  if (
+    attendanceItem &&
+    (attendanceItem.rate_per_hour != null || attendanceItem.ratePerHour != null)
+  ) {
+    const n = Number(attendanceItem.rate_per_hour ?? attendanceItem.ratePerHour)
+    if (Number.isFinite(n) && n >= 0) return n
+  }
+  if (
+    lessonRecord &&
+    (lessonRecord.rate_per_hour != null || lessonRecord.ratePerHour != null)
+  ) {
+    const n = Number(lessonRecord.rate_per_hour ?? lessonRecord.ratePerHour)
+    if (Number.isFinite(n) && n >= 0) return n
+  }
+  return getClassRatePerHour(classObj)
+}
+
 export function calculateAttendanceFee(attendanceItem, lessonRecord, classObj) {
   const status = normalizeAttendanceStatus(
     attendanceItem?.status || attendanceItem?.attendanceStatus
   )
   if (!isChargeableAttendance(status)) return 0
-  const ratePerHour = getClassRatePerHour(classObj)
+  const ratePerHour = getEffectiveRatePerHour(
+    attendanceItem,
+    lessonRecord,
+    classObj
+  )
   const duration = getAttendanceDuration(attendanceItem, lessonRecord, classObj)
   return ratePerHour * duration
 }

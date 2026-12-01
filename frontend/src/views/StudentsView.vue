@@ -927,21 +927,37 @@ export default {
     PendingStudentsTable
   },
   setup() {
+    const STUDENTS_KEYS = [
+      'students',
+      'classes',
+      'pendingStudents'
+    ]
     const {
       students,
       classes,
       lessons: lessonsStore,
       attendance: attendanceStore,
       loadAdminData,
+      loadLessonsAttendanceForMonths,
+      refreshLessonsAttendancePeriods,
       refreshStudents,
       refreshClasses,
-      refreshLessons,
-      refreshAttendance,
-      refreshPendingStudents,
-      isLoaded,
-      isLoading
+      currentMonthKey: adminCurrentMonthKey,
+      hasLoadedKeys,
+      hasLoadedLessonMonths,
+      periodLoading: periodDataLoading
     } = useAdminData()
-    const loading = computed(() => isLoading.value && !isLoaded.value)
+    const feesMonthKey = computed(() => adminCurrentMonthKey())
+    const refreshLessons = () =>
+      refreshLessonsAttendancePeriods([feesMonthKey.value])
+    const refreshAttendance = () =>
+      refreshLessonsAttendancePeriods([feesMonthKey.value])
+    const loading = computed(
+      () =>
+        !hasLoadedKeys(STUDENTS_KEYS) ||
+        !hasLoadedLessonMonths([feesMonthKey.value]) ||
+        periodDataLoading.value
+    )
     const showCreateModal = ref(false)
     const showEditModal = ref(false)
     const selectedStudent = ref(null)
@@ -1158,15 +1174,25 @@ export default {
 
     const billAdjustmentsDocId = (studentId, monthKey) => `${studentId}_${monthKey}`
 
-    const loadAllBillAdjustments = async () => {
+    const loadCurrentMonthBillAdjustments = async () => {
       try {
         await auth.authStateReady?.()
         if (!auth.currentUser) {
           billAdjustmentsByKey.value = {}
           return
         }
-        const snap = await getDocs(collection(db, BILL_ADJ_COLLECTION))
-        const next = {}
+        const monthKey = currentMonthKey.value
+        if (!monthKey) return
+        const adjQ = query(
+          collection(db, BILL_ADJ_COLLECTION),
+          where('monthKey', '==', monthKey)
+        )
+        const snap = await getDocs(adjQ)
+        const next = { ...billAdjustmentsByKey.value }
+        // Replace entries for this month; keep any history-loaded docs for other months.
+        for (const key of Object.keys(next)) {
+          if (key.endsWith(`_${monthKey}`)) delete next[key]
+        }
         snap.forEach((d) => {
           const data = d.data()
           const sid = data.studentId
@@ -1177,9 +1203,12 @@ export default {
         })
         billAdjustmentsByKey.value = next
       } catch (e) {
-        console.error('loadAllBillAdjustments:', e)
+        console.error('loadCurrentMonthBillAdjustments:', e)
       }
     }
+
+    /** @deprecated name kept for call sites; loads current month only. */
+    const loadAllBillAdjustments = loadCurrentMonthBillAdjustments
 
     const getBillDoc = (studentId, monthKey) => {
       if (!studentId || !monthKey) return null
@@ -1196,7 +1225,7 @@ export default {
     const loadMonthlyFees = async () => {
       feesLoading.value = true
       try {
-        await loadAdminData()
+        await loadAdminData({ needs: STUDENTS_KEYS })
         await auth.authStateReady?.()
         if (!auth.currentUser) {
           monthlyLessons.value = []
@@ -1208,6 +1237,8 @@ export default {
         const now = new Date()
         const y = now.getFullYear()
         const m = now.getMonth()
+        const monthKey = `${y}-${pad2(m + 1)}`
+        await loadLessonsAttendanceForMonths([monthKey])
         const firstStr = `${y}-${pad2(m + 1)}-01`
         const lastStr = `${y}-${pad2(m + 1)}-${pad2(new Date(y, m + 1, 0).getDate())}`
         const todayEnd = new Date(y, m, now.getDate(), 23, 59, 59, 999)
@@ -2359,9 +2390,10 @@ export default {
     }
 
     onMounted(async () => {
-      await loadAdminData()
+      await loadAdminData({ needs: STUDENTS_KEYS })
+      await loadLessonsAttendanceForMonths([feesMonthKey.value])
       await loadMonthlyFees()
-      await loadAllBillAdjustments()
+      await loadCurrentMonthBillAdjustments()
     })
 
     return {

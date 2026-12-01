@@ -250,10 +250,10 @@ export default {
       teachers,
       loadAdminData,
       refreshTeachers,
-      isLoaded,
-      isLoading
+      hasLoadedKeys
     } = useAdminData()
-    const loading = computed(() => isLoading.value && !isLoaded.value)
+    const TEACHER_KEYS = ['teachers']
+    const loading = computed(() => !hasLoadedKeys(TEACHER_KEYS))
     const showCreateModal = ref(false)
     const showEditModal = ref(false)
     const selectedTeacher = ref(null)
@@ -405,7 +405,7 @@ export default {
     }
 
     onMounted(() => {
-      loadAdminData()
+      loadAdminData({ needs: TEACHER_KEYS })
     })
 
     return {

@@ -1,0 +1,16 @@
+{
+  "meta": {
+    "dataset": {
+      "classes": 10,
+      "students": 89,
+      "lessons": 201,
+      "attendance": 568,
+      "teachers": 2,
+      "studentPayments": 287,
+      "billAdjustments": 4
+    },
+    "method": "CDP Performance Resource Timing via cursor-ide-browser; backend Admin SDK query timing for bottlenecks",
+    "lighthouse": "Unavailable in this environment (chrome-launcher debugging port failed)"
+  },
+  "pages": {}
+}

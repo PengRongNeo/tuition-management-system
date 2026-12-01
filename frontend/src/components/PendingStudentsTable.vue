@@ -621,7 +621,7 @@ export default {
     }
 
     onMounted(() => {
-      void loadAdminData()
+      void loadAdminData({ needs: ['pendingStudents'] })
     })
 
     return {

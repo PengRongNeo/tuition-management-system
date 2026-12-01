@@ -331,12 +331,16 @@ export default {
       loadAdminData,
       refreshClasses,
       refreshStudents,
-      refreshLessons,
-      refreshAttendance,
-      isLoaded,
-      isLoading
+      refreshLessonsAttendancePeriods,
+      currentMonthKey,
+      hasLoadedKeys
     } = useAdminData()
-    const loading = computed(() => isLoading.value && !isLoaded.value)
+    const CLASSES_KEYS = ['students', 'classes', 'teachers']
+    const loading = computed(() => !hasLoadedKeys(CLASSES_KEYS))
+    const refreshLessons = () =>
+      refreshLessonsAttendancePeriods([currentMonthKey()])
+    const refreshAttendance = () =>
+      refreshLessonsAttendancePeriods([currentMonthKey()])
     const teachers = computed(() =>
       (teachersStore.value || [])
         .filter((t) => t.active !== false)
@@ -891,7 +895,7 @@ export default {
     }
 
     onMounted(async () => {
-      await loadAdminData()
+      await loadAdminData({ needs: CLASSES_KEYS })
       document.addEventListener('click', closeTimeDropdownOnClickOutside)
     })
 

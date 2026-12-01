@@ -8,3 +8,5 @@ backend/serviceAccountKey.json
 backend/*firebase*adminsdk*.json
 backend/.env
 frontend/dist
+# One-time data ops backups / dry-runs (never commit student PII)
+.data-ops/

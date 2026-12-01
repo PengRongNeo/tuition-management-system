@@ -46,7 +46,8 @@
         <p class="period-subtitle">{{ periodSubtitle }}</p>
       </header>
 
-      <div class="dashboard-stats grid grid-2">
+      <div v-if="periodLoading" class="period-loading">Loading dashboard stats…</div>
+      <div v-else class="dashboard-stats grid grid-2">
         <div
           class="card card-stat card-stat-classes card-stat-clickable"
           role="button"
@@ -1118,6 +1119,7 @@ import {
 } from '../constants/attendance'
 import {
   getClassRatePerHour,
+  getEffectiveRatePerHour,
   getAttendanceDuration,
   getClassDefaultDuration
 } from '../constants/billing'
@@ -1364,6 +1366,12 @@ export default {
     // --- Existing dashboard (chart + recent lessons) ---
     const loading = ref(true)
     const recentLessons = ref([])
+    const DASHBOARD_KEYS = [
+      'students',
+      'classes',
+      'teachers',
+      'pendingStudents'
+    ]
     const {
       students,
       classes,
@@ -1371,11 +1379,14 @@ export default {
       attendance,
       teachers,
       loadAdminData,
-      refreshLessons,
-      refreshAttendance,
-      isLoaded,
-      isLoading
+      loadLessonsAttendanceForMonths,
+      refreshLessonsAttendancePeriods,
+      trailingMonthKeys,
+      hasLoadedKeys,
+      hasLoadedLessonMonths,
+      periodLoading: periodDataLoading
     } = useAdminData()
+    const dashboardMonthKeys = trailingMonthKeys(12)
 
     const selectedTeacherId = ref('all')
     const dashboardPeriod = ref('weekly')
@@ -1580,7 +1591,12 @@ export default {
     let chartInstance = null
 
     // --- Period toggle state (dashboardPeriod declared above with teacher filter) ---
-    const periodLoading = computed(() => isLoading.value && !isLoaded.value)
+    const periodLoading = computed(
+      () =>
+        !hasLoadedKeys(DASHBOARD_KEYS) ||
+        !hasLoadedLessonMonths(dashboardMonthKeys) ||
+        periodDataLoading.value
+    )
 
     const getPeriodWindowStr = () => {
       const now = new Date()
@@ -2681,7 +2697,7 @@ export default {
         // Close immediately (closeMissedModal refuses while missedSaving is true)
         missedSaving.value = false
         closeMissedModal()
-        await Promise.all([refreshLessons(), refreshAttendance()])
+        await refreshLessonsAttendancePeriods(dashboardMonthKeys)
         await loadDashboardExtras()
       } catch (e) {
         missedError.value = e.message || 'Failed to save missed lesson.'
@@ -2756,7 +2772,7 @@ export default {
         const classObj = classId ? classByIdLocal.get(classId) : null
         if (!classObj) continue
 
-        const ratePerHour = getClassRatePerHour(classObj)
+        const ratePerHour = getEffectiveRatePerHour(att, lesson, classObj)
         const durationHours = getAttendanceDuration(att, lesson, classObj)
         const revenue = ratePerHour * durationHours
         if (!Number.isFinite(revenue) || revenue <= 0) continue
@@ -2944,8 +2960,12 @@ export default {
     )
 
     onMounted(async () => {
-      await loadAdminData()
-      await Promise.all([loadBillAdjustmentsForDashboard(), loadDashboardExtras()])
+      await loadAdminData({ needs: DASHBOARD_KEYS })
+      await Promise.all([
+        loadLessonsAttendanceForMonths(dashboardMonthKeys),
+        loadBillAdjustmentsForDashboard(),
+        loadDashboardExtras()
+      ])
       loading.value = false
       await nextTick()
       renderCurrentChart()

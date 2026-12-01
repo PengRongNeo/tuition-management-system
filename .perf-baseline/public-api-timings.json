@@ -1,0 +1,38 @@
+{
+  "health": {
+    "median_ms": 1.1,
+    "runs_ms": [
+      1.6,
+      1.1,
+      1.1
+    ],
+    "median_bytes": 78
+  },
+  "public_teachers": {
+    "median_ms": 131.0,
+    "runs_ms": [
+      131.0,
+      7619.9,
+      38.3
+    ],
+    "median_bytes": 107
+  },
+  "public_class": {
+    "median_ms": 348.3,
+    "runs_ms": [
+      422.6,
+      348.3,
+      256.7
+    ],
+    "median_bytes": 626
+  },
+  "public_students_minimal": {
+    "median_ms": 43.6,
+    "runs_ms": [
+      43.6,
+      141.7,
+      40.6
+    ],
+    "median_bytes": 14951
+  }
+}

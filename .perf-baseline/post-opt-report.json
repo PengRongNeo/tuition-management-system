@@ -1,0 +1,85 @@
+{
+  "measuredAt": "2026-11-30",
+  "environments": {
+    "before_remote": {
+      "host": "https://tuition-management-system-ep1r.vercel.app",
+      "note": "Original production Vercel backend (pre-optimisation code). From admin-baseline-summary.json plus re-timed /api/students on 2026-11-30."
+    },
+    "after_local": {
+      "host": "http://127.0.0.1:4000 (API) + http://127.0.0.1:3000 (Vite)",
+      "note": "Optimised Express on localhost talking to the same Firestore project. NOT directly comparable to remote Vercel for absolute latency; use for same-host before/after query timing and for FE request-count checks."
+    },
+    "dataset": {
+      "students": 47,
+      "classes": 0,
+      "enrolments": 0,
+      "lessons": 0,
+      "attendance": 0,
+      "teachers": 2,
+      "caveat": "This Firebase project currently has no classes/enrolments/lessons. N+1 still hurt (/api/students ~12–28s remote) because each student triggered an enrolments query. Class Details / lessons bulk path could not be timed against real lesson rows locally."
+    }
+  },
+  "api_median_ms": {
+    "GET /api/students": {
+      "before_remote_ms": 12469,
+      "before_remote_runs_s": [27.986, 11.811, 12.469],
+      "after_local_ms": 66,
+      "after_local_runs_ms": [83, 66, 55],
+      "same_host_firestore_sim_old_ms": 1077,
+      "same_host_firestore_sim_new_ms": 31,
+      "queries_before": "2 + N student enrolment queries (N=47 → 49)",
+      "queries_after": "3 parallel (classes, students, active enrolments)"
+    },
+    "GET /api/classes": {
+      "before_remote_ms": 796,
+      "after_local_ms": 30,
+      "queries_before": "2 + M per-class enrolment count queries",
+      "queries_after": "3 parallel (classes, teachers, active enrolments)"
+    },
+    "GET /api/dashboard": {
+      "before_remote_ms": 896,
+      "before_note": "Also performed full lessons+attendance collection scans for unused revenue fields",
+      "after_local_ms": 22,
+      "queries_after": "recent lessons (created_at window) + batched attendance in + getAll classes/teachers"
+    },
+    "GET /api/teachers": {
+      "before_remote_ms": 527,
+      "after_local_ms": 28
+    },
+    "GET /api/classes/:id/lessons": {
+      "before_baseline_ms": "7000–20000 (from prior Class Details baseline)",
+      "after_local_ms": null,
+      "reason_untested": "No class/lesson documents in current Firestore project"
+    }
+  },
+  "page_cold_local_after": {
+    "Dashboard": {
+      "api_paths_ms": { "/api/students": 49, "/api/classes": 40, "/api/teachers": 49, "/api/dashboard": 49 },
+      "firestoreRequests": 6,
+      "note": "Meaningful data under ~1s once APIs return; zeros for class/revenue stats are correct for empty classes/lessons"
+    },
+    "Teachers": {
+      "api_paths_ms": { "/api/teachers": 22 },
+      "firestoreRequests": 0,
+      "note": "Selective load: teachers only (router + view)"
+    }
+  },
+  "response_shape": {
+    "GET /api/students": "local optimised vs remote pre-opt: 47/47 docs byte-identical"
+  },
+  "functional_checks_local": {
+    "admin_login": "pass",
+    "dashboard_weekly_monthly_ui": "pass (empty schedule expected)",
+    "teachers_list": "pass (2 teachers)",
+    "classes_list": "pass (empty list expected)",
+    "students_list": "pass (47 students)",
+    "past_data_page_loads": "pass",
+    "billing_calculations": "not re-validated against populated months (no lessons/attendance in project)",
+    "class_details_lessons": "not exercised (no classes)",
+    "whatsapp_telegram_google_form_public_lesson": "not re-tested this pass (code paths untouched except shared useAdminData/router)"
+  },
+  "production_deploy_required_for": [
+    "Fair page-level before/after vs .perf-baseline/admin-baseline-summary.json on Vercel",
+    "Class Details /api/classes/:id/lessons timing with real lesson/attendance volume"
+  ]
+}

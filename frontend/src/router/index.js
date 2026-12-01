@@ -61,6 +61,16 @@ const router = createRouter({
   routes
 })
 
+/** Prefetch entity keys only — lessons/attendance load by period in each view. */
+const ROUTE_ADMIN_NEEDS = {
+  Dashboard: ['students', 'classes', 'teachers', 'pendingStudents'],
+  Classes: ['students', 'classes', 'teachers'],
+  Class: ['students'],
+  Teachers: ['teachers'],
+  Students: ['students', 'classes', 'pendingStudents'],
+  PastData: ['students', 'classes', 'teachers']
+}
+
 router.beforeEach((to, from, next) => {
   const requiresAuth = to.matched.some(record => record.meta.requiresAuth)
   const requiresGuest = to.matched.some(record => record.meta.requiresGuest)
@@ -72,7 +82,8 @@ router.beforeEach((to, from, next) => {
     next('/dashboard')
   } else {
     if (requiresAuth && token) {
-      void loadAdminData()
+      const needs = ROUTE_ADMIN_NEEDS[to.name]
+      if (needs) void loadAdminData({ needs })
     }
     next()
   }

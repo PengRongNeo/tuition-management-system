@@ -1,0 +1,59 @@
+{
+  "meta": {
+    "apiBase": "http://127.0.0.1:4000",
+    "measuredAt": "2026-11-30T08:07:14.490Z",
+    "environment": "local Express + production Firestore",
+    "note": "Local backend timing is NOT directly comparable to remote Vercel baseline latency. Use for before/after on the same host."
+  },
+  "endpoints": {
+    "students": {
+      "path": "/api/students",
+      "runs": [
+        83,
+        66,
+        55
+      ],
+      "medianMs": 66,
+      "bytes": 15434,
+      "count": 47
+    },
+    "classes": {
+      "path": "/api/classes",
+      "runs": [
+        110,
+        28,
+        30
+      ],
+      "medianMs": 30,
+      "bytes": 2,
+      "count": 0
+    },
+    "teachers": {
+      "path": "/api/teachers",
+      "runs": [
+        28,
+        62,
+        23
+      ],
+      "medianMs": 28,
+      "bytes": 967,
+      "count": 2
+    },
+    "dashboard": {
+      "path": "/api/dashboard",
+      "runs": [
+        22,
+        21,
+        72
+      ],
+      "medianMs": 22,
+      "bytes": 155,
+      "count": null
+    },
+    "classDetail": null,
+    "lessons": null
+  },
+  "responseShapeCheck": {
+    "studentsFirstHasEnrolledClasses": true
+  }
+}

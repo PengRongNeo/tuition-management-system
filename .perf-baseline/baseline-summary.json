@@ -1,0 +1,103 @@
+{
+  "meta": {
+    "date": "2026-11-30",
+    "dataset": {
+      "classes": 10,
+      "students": 89,
+      "lessons": 201,
+      "attendance": 568,
+      "teachers": 2,
+      "studentPayments": 287,
+      "billAdjustments": 4
+    },
+    "environment": {
+      "frontendDev": "http://localhost:3000 (Vite)",
+      "frontendProdPreview": "http://127.0.0.1:4173 (vite preview of existing dist)",
+      "backendLocal": "http://127.0.0.1:4000 (running)",
+      "apiActuallyUsedByFrontend": "https://tuition-management-system-ep1r.vercel.app (from VITE_API_BASE_URL)",
+      "note": "Local frontend currently calls the deployed Vercel API, not localhost:4000."
+    },
+    "method": {
+      "pageMetrics": "Chrome DevTools Performance Resource Timing via cursor-ide-browser CDP; 3 runs; median",
+      "cold": "Network.setCacheDisabled(true)",
+      "warm": "Network.setCacheDisabled(false)",
+      "meaningfulLogin": "First Contentful Paint (form visible)",
+      "meaningfulLesson": "max(FCP, last API responseEnd) after form+data ready",
+      "dataFetchMs": "Sum of Resource Timing durations for /api/* + firestore/identitytoolkit requests (can overlap wall clock)",
+      "firestoreReadsBrowser": "Count of firestore.googleapis.com requests observed (not document-level read units)",
+      "backendBottlenecks": "firebase-admin get()/query timings from local machine; 3 runs; median",
+      "lighthouse": "Unavailable (chrome-launcher failed to open debugging port in this environment)",
+      "profilerSplit": "Fetch vs process vs render not separately instrumented; see limitations"
+    },
+    "limitations": [
+      "Admin pages (Dashboard, Classes, Class Details, Teachers, Students & Fees, Past Data) were NOT measured in-browser because no authorised session was available (login credentials not provided; do not bypass auth).",
+      "Lighthouse / CLS / INP not collected.",
+      "Processing time vs render time not isolated (no Profiler.sampling session saved).",
+      "Firestore document read units for browser SDK are estimated from code paths + Admin SDK counts, not from Firebase console usage.",
+      "Dev cold Login run1 FCP=11652ms treated as contention outlier; median still uses all 3 runs.",
+      "No application code, Firebase data, or production configs were modified."
+    ]
+  },
+  "measuredPages": {
+    "Login_dev": {
+      "cold": { "runs": [11652, 148, 140], "medianMeaningfulMs": 148, "medianLoadMs": 115, "medianJsKB": 1880, "apiCalls": 0, "firestoreRequests": 0, "dataFetchMs": 0 },
+      "warm": { "runs": [1032, 1024, 1036], "medianMeaningfulMs": 1032, "medianLoadMs": 33, "medianJsKB": 4, "apiCalls": 0, "firestoreRequests": 0, "dataFetchMs": 0 }
+    },
+    "Login_prodPreview": {
+      "cold": { "runs": [216, 64, 1020], "medianMeaningfulMs": 216, "medianLoadMs": 39, "medianJsKB": 164, "apiCalls": 0, "firestoreRequests": 0, "dataFetchMs": 0, "note": "index*.js ~162KB transfer + LoginView chunk" },
+      "warm": { "runs": [1028, 1040, 1020], "medianMeaningfulMs": 1028, "medianLoadMs": 20, "medianJsKB": 1, "apiCalls": 0, "firestoreRequests": 0, "dataFetchMs": 0 }
+    },
+    "PublicLesson_dev": {
+      "cold": { "meaningfulRuns": [10564, 2554, 9441], "medianMeaningfulMs": 9441, "dataFetchRuns": [10452, 2496, 9338], "medianDataFetchMs": 9338, "apiCalls": 2, "firestoreRequests": 0, "medianJsKB": 2097, "hosts": ["tuition-management-system-ep1r.vercel.app"], "apis": ["/api/public/class/:id", "/api/public/teachers"] },
+      "warm": { "meaningfulRuns": [2564, 2532, 2542], "medianMeaningfulMs": 2542, "dataFetchRuns": [2530, 2448, 2482], "medianDataFetchMs": 2482, "apiCalls": 2, "firestoreRequests": 0, "medianJsKB": 5 }
+    },
+    "PublicLesson_prodPreview": {
+      "cold": { "meaningfulRuns": [2036, 313, 404], "medianMeaningfulMs": 404, "dataFetchRuns": [273, 258, 287], "medianDataFetchMs": 273, "apiCalls": 1, "firestoreRequests": 0, "medianJsKB": 171, "note": "Often only class API observed in Resource Timing within wait window; teachers may complete outside or be cached differently" },
+      "warm": { "meaningfulRuns": [848, 309, 401], "medianMeaningfulMs": 401, "dataFetchRuns": [266, 279, 341], "medianDataFetchMs": 279, "apiCalls": 1, "firestoreRequests": 0, "jsKB_runs": [171, 1, 1] }
+    }
+  },
+  "unmeasuredAdminPages": [
+    "Dashboard",
+    "Classes",
+    "Class Details",
+    "Teachers",
+    "Students & Fees",
+    "View Past Data"
+  ],
+  "backendBottleneckMediansMs": {
+    "fullLessons_201docs": 93.8,
+    "fullAttendance_568docs": 181.9,
+    "fullBillAdjustments_4docs": 32.4,
+    "fullStudentPayments_287docs": 87.9,
+    "dashboardDupLessons": 137.8,
+    "dashboardDupAttendance": 149.5,
+    "studentsN1_89queries": 3594.2,
+    "classesN1_10queries": 428.2,
+    "core5Parallel": 350.1,
+    "core5Sequential": 461
+  },
+  "publicApiLocalBackendMedianMs": {
+    "health": 1.1,
+    "public_teachers": 131.0,
+    "public_class": 348.3,
+    "public_students_minimal": 43.6
+  },
+  "estimatedAdminColdFirestoreReads": {
+    "assumption": "Code-path estimate for one cold useAdminData + Dashboard extras against current dataset; not browser-measured",
+    "useAdminData": {
+      "lessons": 201,
+      "attendance": 568,
+      "studentsCollection": 89,
+      "studentsEnrolmentQueriesApprox": 96,
+      "classesCollection": 10,
+      "classesEnrolmentQueriesApprox": 35,
+      "teachers": 2,
+      "pendingStudentsQuery": "1+matched"
+    },
+    "dashboardExtras": {
+      "billAdjustments": 4,
+      "apiDashboardFullLessonsAttendanceAgain": 201 + 568
+    },
+    "roughTotalDocumentReads": "~1770+ on first Dashboard visit (order of magnitude)"
+  }
+}

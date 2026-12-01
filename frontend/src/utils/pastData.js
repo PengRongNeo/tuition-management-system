@@ -19,7 +19,8 @@
 
 import {
   getClassRatePerHour,
-  getAttendanceDuration
+  getAttendanceDuration,
+  getEffectiveRatePerHour
 } from '../constants/billing'
 import {
   ATTENDANCE_STATUSES,
@@ -395,7 +396,7 @@ export function buildStudentMonthlyFees (
     const status = normalizeAttendanceStatus(att.status)
     const attendanceMissed = status === ATTENDANCE_STATUSES.MISSED
 
-    const ratePerHour = getClassRatePerHour(cls)
+    const ratePerHour = getEffectiveRatePerHour(att, lesson, cls)
     const dur = getAttendanceDuration(att, lesson, cls)
     const chargeable =
       !lessonIsMissed && !attendanceMissed && isChargeableAttendance(att.status)
