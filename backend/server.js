@@ -848,6 +848,7 @@ app.get('/api/classes/:id', requireAuth, async (req, res) => {
         level: sd.level || '',
         school: sd.school || '',
         parent_contact: sd.parent_contact || '',
+        parent_name: sd.parent_name || '',
         student_status: sd.status,
         join_date: ed.join_date,
         status: ed.status

@@ -29,6 +29,15 @@
               {{ sortDirection === 'asc' ? '↑ Asc' : '↓ Desc' }}
             </button>
           </div>
+          <button
+            type="button"
+            class="btn btn-whatsapp"
+            :disabled="loading || students.length === 0"
+            title="Compose a message and open private WhatsApp chats for selected parents"
+            @click="openParentMessageModal"
+          >
+            Message Parents
+          </button>
           <button @click="showCreateModal = true" class="btn btn-primary add-student-btn">
             + Add New Student
           </button>
@@ -690,6 +699,11 @@
         </div>
       </div>
 
+      <ParentMessageModal
+        v-model="showParentMessageModal"
+        :students="parentMessageCandidates"
+      />
+
       <!-- Student Billing History Modal -->
       <div
         v-if="showBillingHistoryModal"
@@ -864,7 +878,12 @@ import { db, auth } from '../firebase'
 import Navbar from '../components/Navbar.vue'
 import SearchableSchoolSelect from '../components/SearchableSchoolSelect.vue'
 import PendingStudentsTable from '../components/PendingStudentsTable.vue'
+import ParentMessageModal from '../components/ParentMessageModal.vue'
 import { STUDENT_LEVELS } from '../constants/studentOptions'
+import {
+  normalizeWhatsappPhone,
+  openWhatsappChat
+} from '../utils/whatsapp'
 import {
   ATTENDANCE_STATUSES,
   ATTENDANCE_STATUS_OPTIONS,
@@ -886,7 +905,6 @@ import {
   STUDENT_STATUS_OPTIONS,
   STUDENT_STATUS_LEGACY_INACTIVE,
   isStudentActive,
-  getStudentStatusRank,
   getStudentStatusLabel,
   getStudentStatusClass
 } from '../constants/studentStatus'
@@ -924,7 +942,8 @@ export default {
   components: {
     Navbar,
     SearchableSchoolSelect,
-    PendingStudentsTable
+    PendingStudentsTable,
+    ParentMessageModal
   },
   setup() {
     const STUDENTS_KEYS = [
@@ -1790,17 +1809,6 @@ export default {
     }
 
     // --- WhatsApp helpers for the fee modal ---
-    const normalizeWhatsappPhone = (contact) => {
-      if (!contact) return ''
-      let digits = String(contact).replace(/\D/g, '')
-      if (!digits) return ''
-      // Already internationally prefixed.
-      if (digits.startsWith('65') && digits.length >= 10) return digits
-      // Local SG mobile/landline (8 digits) -> prefix 65.
-      if (digits.length === 8) return `65${digits}`
-      return digits
-    }
-
     const formatWhatsappDate = (value) => {
       if (!value) return ''
       const d = value instanceof Date ? value : parseLessonDate(value)
@@ -2042,10 +2050,18 @@ export default {
         return
       }
       const message = getWhatsappFeeMessage(student)
-      const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
-      if (typeof window !== 'undefined') {
-        window.open(url, '_blank', 'noopener')
-      }
+      openWhatsappChat(phone, message)
+    }
+
+    // --- Broadcast / group parent message via private WhatsApp chats ---
+    const showParentMessageModal = ref(false)
+
+    const parentMessageCandidates = computed(() =>
+      sortedStudents.value.filter((s) => isStudentActive(s))
+    )
+
+    const openParentMessageModal = () => {
+      showParentMessageModal.value = true
     }
 
     const LEVEL_ORDER = {
@@ -2062,7 +2078,8 @@ export default {
       'Sec 5': 11
     }
 
-    const sortKey = ref('name')
+    // Default: school, then name (name is always the tie-breaker in sortedStudents).
+    const sortKey = ref('school')
     const sortDirection = ref('asc')
 
     const toggleSort = (key) => {
@@ -2155,22 +2172,23 @@ export default {
       return student[key] ?? ''
     }
 
+    const compareNames = (a, b) =>
+      (a.name || '').localeCompare(b.name || '', undefined, {
+        sensitivity: 'base',
+        numeric: true
+      })
+
     const sortedStudents = computed(() => {
       const list = [...students.value]
 
       return list.sort((a, b) => {
-        // Active students always come before inactive-status students,
-        // regardless of the selected sort column or direction. Sorting still
-        // applies within each group.
-        const rankA = getStudentStatusRank(a)
-        const rankB = getStudentStatusRank(b)
-        if (rankA !== rankB) return rankA - rankB
-
         if (!sortKey.value) {
-          return (a.name || '').localeCompare(b.name || '', undefined, {
+          const bySchool = (a.school || '').localeCompare(b.school || '', undefined, {
             sensitivity: 'base',
             numeric: true
           })
+          if (bySchool !== 0) return bySchool
+          return compareNames(a, b)
         }
 
         const valueA = getSortValue(a, sortKey.value)
@@ -2183,58 +2201,95 @@ export default {
 
         if (emptyA && !emptyB) return sortDirection.value === 'asc' ? 1 : -1
         if (!emptyA && emptyB) return sortDirection.value === 'asc' ? -1 : 1
-        if (emptyA && emptyB) return 0
+        if (emptyA && emptyB) return compareNames(a, b)
 
+        let cmp = 0
         if (typeof valueA === 'number' && typeof valueB === 'number') {
-          return sortDirection.value === 'asc' ? valueA - valueB : valueB - valueA
+          cmp = valueA - valueB
+        } else {
+          cmp = String(valueA).localeCompare(String(valueB), undefined, {
+            sensitivity: 'base',
+            numeric: true
+          })
         }
-
-        const cmp = String(valueA).localeCompare(String(valueB), undefined, {
-          sensitivity: 'base',
-          numeric: true
-        })
-        return sortDirection.value === 'asc' ? cmp : -cmp
+        if (cmp !== 0) {
+          return sortDirection.value === 'asc' ? cmp : -cmp
+        }
+        // Stable secondary sort: always name ascending within equal primary keys.
+        return compareNames(a, b)
       })
     })
 
-    const primaryStudents = computed(() =>
-      sortedStudents.value.filter((s) => isPrimaryStudent(s))
-    )
-    const secondaryStudents = computed(() =>
-      sortedStudents.value.filter((s) => isSecondaryStudent(s))
-    )
-    const unassignedLevelStudents = computed(() =>
-      sortedStudents.value.filter(
-        (s) => !isPrimaryStudent(s) && !isSecondaryStudent(s)
-      )
-    )
+    const SECONDARY_LEVEL_SECTION_ORDER = [
+      'Sec 1',
+      'Sec 2',
+      'Sec 3',
+      'Sec 4',
+      'Sec 5'
+    ]
 
-    // One table per level band; empty groups are omitted so the page does not
-    // show blank tables. Sorting is inherited from `sortedStudents` (active
-    // first, then column sort) within each group.
+    // Active students by band; past (graduated / dropped / stopped / inactive)
+    // live in a separate "Past Students" section.
     const studentLevelSections = computed(() => {
+      const active = sortedStudents.value.filter((s) => isStudentActive(s))
+      const past = sortedStudents.value.filter((s) => !isStudentActive(s))
       const sections = []
-      if (primaryStudents.value.length) {
+
+      const activePrimary = active.filter((s) => isPrimaryStudent(s))
+      if (activePrimary.length) {
         sections.push({
           key: 'primary',
           title: 'Primary School Students',
-          students: primaryStudents.value
+          students: activePrimary
         })
       }
-      if (secondaryStudents.value.length) {
+
+      for (const lvl of SECONDARY_LEVEL_SECTION_ORDER) {
+        const group = active.filter(
+          (s) => isSecondaryStudent(s) && String(s.level || '').trim() === lvl
+        )
+        if (group.length) {
+          sections.push({
+            key: `secondary-${lvl}`,
+            title: lvl,
+            students: group
+          })
+        }
+      }
+
+      // Active secondary with an unexpected Sec label (e.g. typo).
+      const knownSec = new Set(SECONDARY_LEVEL_SECTION_ORDER)
+      const otherSec = active.filter(
+        (s) =>
+          isSecondaryStudent(s) && !knownSec.has(String(s.level || '').trim())
+      )
+      if (otherSec.length) {
         sections.push({
-          key: 'secondary',
-          title: 'Secondary School Students',
-          students: secondaryStudents.value
+          key: 'secondary-other',
+          title: 'Other Secondary',
+          students: otherSec
         })
       }
-      if (unassignedLevelStudents.value.length) {
+
+      const unassigned = active.filter(
+        (s) => !isPrimaryStudent(s) && !isSecondaryStudent(s)
+      )
+      if (unassigned.length) {
         sections.push({
           key: 'unassigned',
           title: 'Unassigned Level',
-          students: unassignedLevelStudents.value
+          students: unassigned
         })
       }
+
+      if (past.length) {
+        sections.push({
+          key: 'past',
+          title: 'Past Students',
+          students: past
+        })
+      }
+
       return sections
     })
 
@@ -2465,6 +2520,9 @@ export default {
       canSendWhatsappFees,
       sendFeesWhatsApp,
       relatedWhatsappStudents,
+      showParentMessageModal,
+      parentMessageCandidates,
+      openParentMessageModal,
       formatDurationLabel,
       editingFeeRowId,
       editingFeeRowForm,
@@ -2486,7 +2544,6 @@ export default {
       studentStatusOptions: STUDENT_STATUS_OPTIONS,
       legacyInactiveOption: STUDENT_STATUS_LEGACY_INACTIVE,
       isStudentActive,
-      getStudentStatusRank,
       getStudentStatusLabel,
       getStudentStatusClass
     }

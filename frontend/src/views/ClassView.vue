@@ -28,13 +28,24 @@
           <div class="card class-students-card">
             <div class="class-students-header">
               <h2>Students in this Class</h2>
-              <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                @click="openAddStudentsModal"
-              >
-                Add Student to Class
-              </button>
+              <div class="class-students-header-actions">
+                <button
+                  type="button"
+                  class="btn btn-whatsapp btn-sm"
+                  :disabled="classParentMessageStudents.length === 0"
+                  title="Message parents of students in this class via WhatsApp"
+                  @click="openClassParentMessageModal"
+                >
+                  Message Parents
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-primary btn-sm"
+                  @click="openAddStudentsModal"
+                >
+                  Add Student to Class
+                </button>
+              </div>
             </div>
             <div v-if="activeEnrolledRows.length === 0" class="class-students-empty">
               <p>No students enrolled yet. Use the button above to add students.</p>
@@ -534,6 +545,15 @@
           </ul>
         </div>
       </div>
+
+      <ParentMessageModal
+        v-model="showClassParentMessageModal"
+        :students="classParentMessageStudents"
+        :preselect-all="true"
+        :show-level-filters="false"
+        :title="classParentMessageTitle"
+        :subtitle="classParentMessageSubtitle"
+      />
     </div>
   </div>
 </template>
@@ -544,6 +564,7 @@ import { api } from '../api'
 import { useRoute } from 'vue-router'
 import Navbar from '../components/Navbar.vue'
 import ClassStudentSearch from '../components/ClassStudentSearch.vue'
+import ParentMessageModal from '../components/ParentMessageModal.vue'
 import { useAdminData } from '../composables/useAdminData'
 import {
   ATTENDANCE_STATUSES,
@@ -573,7 +594,8 @@ export default {
   name: 'ClassView',
   components: {
     Navbar,
-    ClassStudentSearch
+    ClassStudentSearch,
+    ParentMessageModal
   },
   setup() {
     const route = useRoute()
@@ -598,6 +620,7 @@ export default {
     const allStudents = ref({})
     const fullStudentDirectory = computed(() => adminStudents.value || [])
     const showAddStudentsModal = ref(false)
+    const showClassParentMessageModal = ref(false)
     const stagedAddStudents = ref([])
     const enrolmentBulkSaving = ref(false)
     const enrolmentActionId = ref(null)
@@ -870,6 +893,57 @@ export default {
     const activeEnrolledRows = computed(() =>
       students.value.filter((r) => r.status === 'active')
     )
+
+    const classParentMessageStudents = computed(() => {
+      const dir = directoryStudentById.value
+      return activeEnrolledRows.value
+        .map((row) => {
+          const full = dir[row.studentId] || {}
+          return {
+            id: row.studentId,
+            name: row.name || full.name || 'Student',
+            level: row.level || full.level || '',
+            school: row.school || full.school || '',
+            parent_contact:
+              row.parent_contact ||
+              full.parent_contact ||
+              full.parentContact ||
+              '',
+            parent_name:
+              row.parent_name ||
+              full.parent_name ||
+              full.parentName ||
+              '',
+            status: row.student_status || full.status
+          }
+        })
+        .filter((s) => s.id)
+        .sort((a, b) =>
+          String(a.name || '').localeCompare(String(b.name || ''), undefined, {
+            sensitivity: 'base'
+          })
+        )
+    })
+
+    const classParentMessageTitle = computed(() =>
+      classData.value?.name
+        ? `Message Parents — ${classData.value.name}`
+        : 'Message Parents via WhatsApp'
+    )
+
+    const classParentMessageSubtitle = computed(
+      () =>
+        'Students in this class are pre-selected. Adjust the list if needed, then open a private WhatsApp chat for each parent.'
+    )
+
+    const openClassParentMessageModal = async () => {
+      await loadAdminData({ needs: ['students'] })
+      if (classParentMessageStudents.value.length === 0) {
+        window.alert('No students are enrolled in this class yet.')
+        return
+      }
+      showClassParentMessageModal.value = true
+    }
 
     const resolveRowDuration = (row, classDefault) => {
       const raw = Number(row.duration_hours ?? row.durationHours)
@@ -1183,6 +1257,8 @@ export default {
             name: s.studentName || s.name,
             level: s.level,
             school: s.school,
+            parent_contact: s.parent_contact || '',
+            parent_name: s.parent_name || '',
             student_status: s.student_status,
             student_active: s.student_active,
             join_date: s.join_date,
@@ -1261,6 +1337,11 @@ export default {
       getStudentStatusLabel,
       getStudentStatusClass,
       activeEnrolledRows,
+      classParentMessageStudents,
+      classParentMessageTitle,
+      classParentMessageSubtitle,
+      showClassParentMessageModal,
+      openClassParentMessageModal,
       showAddStudentsModal,
       stagedAddStudents,
       studentsAvailableForEnrolmentPicker,
@@ -1288,6 +1369,26 @@ export default {
 }
 .class-students-header h2 {
   margin: 0;
+}
+.class-students-header-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.btn-whatsapp {
+  background-color: #25D366;
+  color: #ffffff;
+  border: 1px solid #1fae52;
+  font-weight: 600;
+}
+.btn-whatsapp:hover:not(:disabled) {
+  background-color: #1fae52;
+  border-color: #168a40;
+}
+.btn-whatsapp:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .class-students-empty {
   color: #64748b;
