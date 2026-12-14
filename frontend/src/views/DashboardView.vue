@@ -2619,14 +2619,14 @@ export default {
           datasets: [{
             label: 'Revenue ($)',
             data: values,
-            borderColor: 'rgba(79, 70, 229, 1)',
-            backgroundColor: 'rgba(79, 70, 229, 0.15)',
+            borderColor: 'rgba(232, 135, 42, 1)',
+            backgroundColor: 'rgba(232, 135, 42, 0.15)',
             borderWidth: 3,
             tension: 0.3,
             fill: false,
             pointRadius: 5,
             pointHoverRadius: 7,
-            pointBackgroundColor: 'rgba(79, 70, 229, 1)',
+            pointBackgroundColor: 'rgba(232, 135, 42, 1)',
             pointBorderColor: '#ffffff',
             pointBorderWidth: 2
           }]
@@ -3146,15 +3146,15 @@ export default {
 }
 .period-toggle-btn:hover { color: var(--color-text, #0f172a); }
 .period-toggle-btn.active {
-  background: #4f46e5;
-  color: #fff;
-  box-shadow: 0 1px 2px rgba(79, 70, 229, 0.35);
+  background: var(--color-primary);
+  color: #1c1917;
+  box-shadow: 0 1px 2px rgba(232, 135, 42, 0.35);
 }
 
 .card-stat { position: relative; padding-left: 20px; border-left: 4px solid var(--color-border); }
-.card-stat-classes { border-left-color: #4f46e5; }
+.card-stat-classes { border-left-color: var(--color-primary); }
 .card-stat-attendance { border-left-color: #0ea5e9; }
-.card-stat-revenue { border-left-color: #8b5cf6; }
+.card-stat-revenue { border-left-color: var(--color-coral); }
 .card-stat-students { border-left-color: #059669; }
 .card-stat .stat-number {
   font-size: 1.75rem; font-weight: 700; color: var(--color-text); letter-spacing: -0.02em; margin-top: 4px;
@@ -3246,12 +3246,12 @@ export default {
   transform: translateY(-2px);
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
 }
-.card-stat-classes.card-stat-clickable:hover { border-color: #4f46e5; }
+.card-stat-classes.card-stat-clickable:hover { border-color: var(--color-primary); }
 .card-stat-attendance.card-stat-clickable:hover { border-color: #0ea5e9; }
-.card-stat-revenue.card-stat-clickable:hover { border-color: #8b5cf6; }
+.card-stat-revenue.card-stat-clickable:hover { border-color: var(--color-coral); }
 .card-stat-students.card-stat-clickable:hover { border-color: #059669; }
 .card-stat-clickable:focus-visible {
-  outline: 2px solid #4f46e5;
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 .stat-click-hint {
@@ -3341,10 +3341,10 @@ export default {
   letter-spacing: -0.01em;
 }
 .dashboard-detail-stat-accent {
-  background: #eef2ff;
-  border-color: #c7d2fe;
+  background: var(--color-primary-light);
+  border-color: #f3d5b0;
 }
-.dashboard-detail-stat-accent .dashboard-detail-stat-value { color: #4338ca; }
+.dashboard-detail-stat-accent .dashboard-detail-stat-value { color: var(--color-primary-hover); }
 .dashboard-detail-section {
   margin-top: 20px;
 }
@@ -3441,7 +3441,7 @@ export default {
   font-size: 1.0625rem;
 }
 .bill-rev-line-final strong {
-  color: var(--color-primary, #4f46e5);
+  color: var(--color-primary);
 }
 
 /* Admin weekly timetable */
@@ -3530,7 +3530,7 @@ export default {
 }
 .monthly-pill:hover { filter: brightness(0.98); }
 .monthly-pill:focus {
-  outline: 2px solid #4f46e5;
+  outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }
 .monthly-pill-name { display: block; font-weight: 700; }
@@ -3582,7 +3582,7 @@ export default {
 .dt-today-title { font-weight: 700; font-size: 0.95rem; color: #0f172a; }
 .dt-today-meta { font-size: 0.85rem; color: #64748b; margin-top: 2px; }
 .dt-today-teacher { color: #334155; margin-top: 2px; }
-.dt-today-time { font-size: 0.9rem; font-weight: 600; margin-top: 6px; color: #4f46e5; }
+.dt-today-time { font-size: 0.9rem; font-weight: 600; margin-top: 6px; color: var(--color-primary); }
 .dt-today-count { font-size: 0.8rem; font-weight: 600; color: #334155; margin-top: 6px; }
 .dt-today-row {
   display: flex;
@@ -3704,7 +3704,7 @@ export default {
   gap: 8px;
 }
 .dt-week-session-name { font-weight: 600; color: #0f172a; }
-.dt-week-session-time { font-size: 0.8rem; color: #4f46e5; font-weight: 600; }
+.dt-week-session-time { font-size: 0.8rem; color: var(--color-primary); font-weight: 600; }
 .dt-week-session-count { font-size: 0.75rem; font-weight: 600; color: #334155; margin-top: 4px; }
 
 .timetable-scroll {
@@ -3804,7 +3804,7 @@ export default {
 }
 .tt-block-class-link .tt-block-foot { font-size: 0.62rem; color: #64748b; font-weight: 500; }
 .tt-block-class-link:hover { text-decoration: underline; }
-.tt-block-class-link:focus-visible { outline: 2px solid #4f46e5; outline-offset: 1px; border-radius: 2px; }
+.tt-block-class-link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; border-radius: 2px; }
 .calendar-class-card {
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -3818,7 +3818,7 @@ export default {
   outline: none;
 }
 .calendar-class-card:focus-visible {
-  outline: 2px solid #4f46e5;
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 .tt-block.calendar-class-card:focus-visible { z-index: 2; }

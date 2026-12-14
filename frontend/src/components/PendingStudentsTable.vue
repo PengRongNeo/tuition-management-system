@@ -781,7 +781,7 @@ export default {
 }
 
 .pending-table :deep(tbody tr:hover .col-pending-actions) {
-  background: var(--color-primary-light, #eef2ff);
+  background: var(--color-primary-light);
 }
 
 .name-cell {
@@ -986,7 +986,7 @@ export default {
 .form-note {
   margin: 4px 0 16px;
   padding: 10px 12px;
-  background: #eef2ff;
+  background: var(--color-primary-light);
   border-radius: var(--radius-sm, 6px);
   font-size: 0.8125rem;
   color: #3730a3;
@@ -994,7 +994,7 @@ export default {
 }
 
 .form-note-muted {
-  color: #4338ca;
+  color: var(--color-primary-hover);
   opacity: 0.85;
 }
 

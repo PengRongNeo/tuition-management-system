@@ -33,10 +33,10 @@
             type="button"
             class="btn btn-whatsapp"
             :disabled="loading || students.length === 0"
-            title="Compose a message and open private WhatsApp chats for selected parents"
+            title="Message individual parents or WhatsApp student groups"
             @click="openParentMessageModal"
           >
-            Message Parents
+            WhatsApp Messaging
           </button>
           <button @click="showCreateModal = true" class="btn btn-primary add-student-btn">
             + Add New Student
@@ -310,6 +310,22 @@
               <input v-model="formData.parent_email" type="email" />
             </div>
             <div class="form-group">
+              <label>Student Mobile</label>
+              <input
+                v-model="formData.mobile_number"
+                type="tel"
+                placeholder="Optional"
+              />
+            </div>
+            <div class="form-group">
+              <label for="student-birthday">Birthday</label>
+              <input
+                id="student-birthday"
+                v-model="formData.birthday"
+                type="date"
+              />
+            </div>
+            <div class="form-group">
               <label>Status *</label>
               <select v-model="formData.status" required>
                 <option
@@ -353,6 +369,8 @@
             <p><strong>Parent Name:</strong> {{ selectedStudent.parent_name || '-' }}</p>
             <p><strong>Parent Contact:</strong> {{ selectedStudent.parent_contact || '-' }}</p>
             <p><strong>Parent Email:</strong> {{ selectedStudent.parent_email || '-' }}</p>
+            <p><strong>Student Mobile:</strong> {{ selectedStudent.mobile_number || '-' }}</p>
+            <p><strong>Birthday:</strong> {{ formatBirthdayDisplay(selectedStudent.birthday) }}</p>
             <p>
               <strong>Status:</strong>
               <span :class="getStudentStatusClass(selectedStudent)">
@@ -702,6 +720,9 @@
       <ParentMessageModal
         v-model="showParentMessageModal"
         :students="parentMessageCandidates"
+        :classes="classes"
+        title="WhatsApp Messaging"
+        subtitle="Message individual parents privately, or send to class student groups."
       />
 
       <!-- Student Billing History Modal -->
@@ -981,15 +1002,18 @@ export default {
     const showEditModal = ref(false)
     const selectedStudent = ref(null)
     const error = ref('')
-    const formData = ref({
+    const emptyStudentForm = () => ({
       name: '',
       school: '',
       level: '',
       parent_name: '',
       parent_contact: '',
       parent_email: '',
+      mobile_number: '',
+      birthday: '',
       status: 'active'
     })
+    const formData = ref(emptyStudentForm())
     const editingId = ref(null)
     const newEnrollmentClassId = ref('')
     const availableClasses = ref([])
@@ -2060,7 +2084,9 @@ export default {
       sortedStudents.value.filter((s) => isStudentActive(s))
     )
 
-    const openParentMessageModal = () => {
+    const openParentMessageModal = async () => {
+      // Refresh so enrolledClasses include class schedule fields for {student_schedule}.
+      await loadAdminData({ needs: ['students', 'classes'], force: true })
       showParentMessageModal.value = true
     }
 
@@ -2305,6 +2331,32 @@ export default {
       await loadMonthlyFees()
     }
 
+    const formatBirthdayDisplay = (value) => {
+      if (!value) return '—'
+      const raw = String(value).trim()
+      // Prefer YYYY-MM-DD from the date input; fall back to readable parse.
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+      if (m) {
+        const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+        if (!Number.isNaN(d.getTime())) {
+          return d.toLocaleDateString('en-SG', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric'
+          })
+        }
+      }
+      const parsed = new Date(raw)
+      if (!Number.isNaN(parsed.getTime())) {
+        return parsed.toLocaleDateString('en-SG', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        })
+      }
+      return raw
+    }
+
     const editStudent = (student) => {
       editingId.value = student.id
       formData.value = {
@@ -2314,6 +2366,8 @@ export default {
         parent_name: student.parent_name || '',
         parent_contact: student.parent_contact || '',
         parent_email: student.parent_email || '',
+        mobile_number: student.mobile_number || student.mobileNumber || '',
+        birthday: student.birthday || '',
         status: student.status || 'active'
       }
       showEditModal.value = true
@@ -2416,10 +2470,21 @@ export default {
       }
 
       try {
+        const payload = {
+          ...formData.value,
+          name,
+          level,
+          school,
+          parent_name: parentName,
+          parent_contact: parentContact,
+          parent_email: (formData.value.parent_email || '').trim(),
+          mobile_number: (formData.value.mobile_number || '').trim(),
+          birthday: (formData.value.birthday || '').trim()
+        }
         if (showEditModal.value && editingId.value) {
-          await api.put(`/api/students/${editingId.value}`, formData.value)
+          await api.put(`/api/students/${editingId.value}`, payload)
         } else {
-          await api.post('/api/students', formData.value)
+          await api.post('/api/students', payload)
         }
         closeModal()
         await refreshStudents()
@@ -2432,15 +2497,7 @@ export default {
       showCreateModal.value = false
       showEditModal.value = false
       editingId.value = null
-      formData.value = {
-        name: '',
-        school: '',
-        level: '',
-        parent_name: '',
-        parent_contact: '',
-        parent_email: '',
-        status: 'active'
-      }
+      formData.value = emptyStudentForm()
       error.value = ''
     }
 
@@ -2477,6 +2534,7 @@ export default {
       getClassTagStyle,
       formatDate,
       editStudent,
+      formatBirthdayDisplay,
       viewStudent,
       enrollStudent,
       unenrollStudent,
@@ -2630,8 +2688,8 @@ export default {
 
 .sort-select:focus {
   outline: none;
-  border-color: var(--color-primary, #4f46e5);
-  box-shadow: 0 0 0 3px var(--color-primary-light, #eef2ff);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-light);
 }
 
 .sort-direction-btn {
@@ -2642,8 +2700,8 @@ export default {
   font-size: 0.8125rem;
   font-weight: 600;
   font-family: inherit;
-  color: var(--color-primary, #4f46e5);
-  background: var(--color-primary-light, #eef2ff);
+  color: var(--color-primary);
+  background: var(--color-primary-light);
   border: 1px solid transparent;
   border-radius: var(--radius-sm, 6px);
   cursor: pointer;
@@ -2652,14 +2710,14 @@ export default {
 }
 
 .sort-direction-btn:hover {
-  background: var(--color-primary, #4f46e5);
+  background: var(--color-primary);
   color: #ffffff;
 }
 
 .sort-direction-btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--color-primary-light, #eef2ff);
-  border-color: var(--color-primary, #4f46e5);
+  box-shadow: 0 0 0 3px var(--color-primary-light);
+  border-color: var(--color-primary);
 }
 
 @media (max-width: 640px) {
@@ -2711,7 +2769,7 @@ export default {
 
 .student-count-badge {
   flex-shrink: 0;
-  background: #eef2ff;
+  background: var(--color-primary-light);
   color: #3730a3;
   padding: 6px 12px;
   border-radius: 999px;
@@ -2770,7 +2828,7 @@ export default {
 
 .students-table :deep(tbody tr:hover .col-name),
 .students-table :deep(tbody tr:hover .col-actions) {
-  background: var(--color-primary-light, #eef2ff);
+  background: var(--color-primary-light);
 }
 
 .th-sortable {
@@ -2781,12 +2839,12 @@ export default {
 }
 
 .th-sortable:hover {
-  background-color: var(--color-primary-light, #eef2ff);
-  color: var(--color-primary, #4f46e5);
+  background-color: var(--color-primary-light);
+  color: var(--color-primary);
 }
 
 .th-sortable.is-sorted {
-  color: var(--color-primary, #4f46e5);
+  color: var(--color-primary);
 }
 
 .th-sortable-inner {
@@ -2867,18 +2925,18 @@ export default {
   border-radius: 6px;
   font: inherit;
   font-weight: 600;
-  color: var(--color-primary, #4f46e5);
+  color: var(--color-primary);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .fee-link:hover {
-  background-color: var(--color-primary-light, #eef2ff);
+  background-color: var(--color-primary-light);
   text-decoration: underline;
 }
 
 .fee-link:focus-visible {
-  outline: 2px solid var(--color-primary, #4f46e5);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
@@ -2915,7 +2973,7 @@ export default {
 }
 
 .payment-toggle:focus-visible {
-  outline: 2px solid var(--color-primary, #4f46e5);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
@@ -3127,7 +3185,7 @@ export default {
 }
 
 .bill-summary-final strong {
-  color: var(--color-primary, #4f46e5);
+  color: var(--color-primary);
 }
 
 .modify-bill-modal {
@@ -3232,7 +3290,7 @@ export default {
   border: none;
   padding: 0;
   font: inherit;
-  color: #4f46e5;
+  color: var(--color-primary);
   font-weight: 600;
   cursor: pointer;
   text-align: left;
@@ -3242,10 +3300,10 @@ export default {
 }
 .student-name-link:hover {
   color: #3730a3;
-  border-bottom-color: #a5b4fc;
+  border-bottom-color: #f0c58a;
 }
 .student-name-link:focus-visible {
-  outline: 2px solid #a5b4fc;
+  outline: 2px solid #f0c58a;
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -3343,7 +3401,7 @@ export default {
   align-items: center;
   padding: 4px 10px;
   border-radius: 999px;
-  background: #eef2ff;
+  background: var(--color-primary-light);
   color: #3730a3;
   font-size: 0.8125rem;
   font-weight: 700;

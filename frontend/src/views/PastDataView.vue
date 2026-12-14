@@ -1906,7 +1906,7 @@ export default {
   letter-spacing: 0.01em;
 }
 .past-month-total--revenue {
-  background: #eef2ff;
+  background: var(--color-primary-light);
   color: #3730a3;
 }
 .past-month-total--final {
@@ -1950,7 +1950,7 @@ export default {
   background: #f1f5f9;
 }
 .past-lesson-row--interactive:focus-visible {
-  outline: 2px solid var(--color-primary, #6366f1);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 .past-lesson-row--interactive:active {
@@ -2471,7 +2471,7 @@ export default {
 }
 
 .fees-student-search-input:focus {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
@@ -2598,7 +2598,7 @@ export default {
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.05s ease;
 }
 .fees-cell-toggle:hover:not(:disabled) {
-  border-color: var(--color-primary, #6366f1);
+  border-color: var(--color-primary);
 }
 .fees-cell-toggle:active:not(:disabled) {
   transform: translateY(1px);

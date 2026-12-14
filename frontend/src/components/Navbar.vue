@@ -2,7 +2,18 @@
   <nav class="navbar">
     <div class="navbar-content">
       <router-link to="/dashboard" class="navbar-brand" @click="closeMobileNav">
-        <span class="navbar-brand-text">Tuition Management</span>
+        <img
+          class="navbar-brand-mark"
+          src="/brand/tuition-at-pioneer-mark.png"
+          alt=""
+          width="36"
+          height="36"
+          decoding="async"
+        />
+        <span class="navbar-brand-copy">
+          <span class="navbar-brand-text">Tuition @ Pioneer</span>
+          <span class="navbar-brand-sub">Admin</span>
+        </span>
       </router-link>
       <button
         type="button"
@@ -106,18 +117,50 @@ export default {
 
 <style scoped>
 .navbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   text-decoration: none;
   color: var(--color-text);
+  min-width: 0;
+}
+
+.navbar-brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 1px rgba(28, 25, 23, 0.08);
+  object-fit: cover;
+  background: #111;
+}
+
+.navbar-brand-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
 }
 
 .navbar-brand-text {
-  font-size: 1.125rem;
-  font-weight: 600;
+  font-size: 1.02rem;
+  font-weight: 700;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.navbar-brand-sub {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
 }
 
 .navbar-brand:hover .navbar-brand-text {
-  color: var(--color-primary);
+  color: var(--color-primary-hover);
 }
 
 .btn-nav-logout {
@@ -142,7 +185,7 @@ export default {
 }
 
 .navbar-burger:focus-visible {
-  outline: 2px solid var(--color-primary, #4f46e5);
+  outline: 2px solid var(--color-primary, #e8872a);
   outline-offset: 2px;
 }
 
@@ -211,8 +254,18 @@ export default {
     box-sizing: border-box;
   }
 
+  .navbar-brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+
   .navbar-brand-text {
-    font-size: 1rem;
+    font-size: 0.95rem;
+  }
+
+  .navbar-brand-sub {
+    font-size: 0.625rem;
   }
 }
 </style>

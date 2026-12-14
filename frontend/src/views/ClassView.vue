@@ -549,8 +549,10 @@
       <ParentMessageModal
         v-model="showClassParentMessageModal"
         :students="classParentMessageStudents"
+        :classes="adminClasses"
         :preselect-all="true"
         :show-level-filters="false"
+        :initial-selected-class-ids="classData?.id ? [classData.id] : []"
         :title="classParentMessageTitle"
         :subtitle="classParentMessageSubtitle"
       />
@@ -601,6 +603,7 @@ export default {
     const route = useRoute()
     const {
       students: adminStudents,
+      classes: adminClasses,
       loadAdminData,
       refreshStudents,
       refreshClasses,
@@ -914,6 +917,11 @@ export default {
               full.parent_name ||
               full.parentName ||
               '',
+            // Prefer directory enrolments (includes all active classes) so
+            // {student_schedule} can resolve full weekly schedules.
+            enrolledClasses: Array.isArray(full.enrolledClasses)
+              ? full.enrolledClasses
+              : [],
             status: row.student_status || full.status
           }
         })
@@ -937,7 +945,7 @@ export default {
     )
 
     const openClassParentMessageModal = async () => {
-      await loadAdminData({ needs: ['students'] })
+      await loadAdminData({ needs: ['students', 'classes'], force: true })
       if (classParentMessageStudents.value.length === 0) {
         window.alert('No students are enrolled in this class yet.')
         return
@@ -1340,6 +1348,7 @@ export default {
       classParentMessageStudents,
       classParentMessageTitle,
       classParentMessageSubtitle,
+      adminClasses,
       showClassParentMessageModal,
       openClassParentMessageModal,
       showAddStudentsModal,

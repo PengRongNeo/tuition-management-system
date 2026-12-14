@@ -250,6 +250,30 @@
                 Active
               </label>
             </div>
+            <div class="form-group">
+              <label for="class-whatsapp-group-name">WhatsApp Group Name (optional)</label>
+              <input
+                id="class-whatsapp-group-name"
+                v-model="formData.whatsappGroupName"
+                type="text"
+                placeholder="e.g. Sec 2 Math Mon Students"
+              />
+              <p class="form-hint">
+                Display name for the class WhatsApp student group. Used when messaging groups.
+              </p>
+            </div>
+            <div class="form-group">
+              <label for="class-whatsapp-group-invite">WhatsApp Group Invite Link (optional)</label>
+              <input
+                id="class-whatsapp-group-invite"
+                v-model="formData.whatsappGroupInviteLink"
+                type="url"
+                placeholder="https://chat.whatsapp.com/…"
+              />
+              <p class="form-hint">
+                Existing group invite link only (admins). Opening the link does not send a message.
+              </p>
+            </div>
             <div class="form-students-section">
               <h3 class="form-students-title">Students in this Class</h3>
               <p class="form-students-help">
@@ -360,7 +384,9 @@ export default {
       mainTeacherId: '',
       ratePerHour: null,
       defaultDurationHours: 2,
-      active: true
+      active: true,
+      whatsappGroupName: '',
+      whatsappGroupInviteLink: ''
     })
     const editingId = ref(null)
     const formSelectedStudents = ref([]) // { id, name }[]
@@ -737,7 +763,13 @@ export default {
         mainTeacherId: classItem.main_teacher_id || '',
         ratePerHour: existingRate === undefined || existingRate === null ? null : Number(existingRate),
         defaultDurationHours: durationVal,
-        active: classItem.active !== false
+        active: classItem.active !== false,
+        whatsappGroupName:
+          classItem.whatsapp_group_name || classItem.whatsappGroupName || '',
+        whatsappGroupInviteLink:
+          classItem.whatsapp_group_invite_link ||
+          classItem.whatsappGroupInviteLink ||
+          ''
       }
       onDayChange() // clear start/end if outside selected day's time range
       formSelectedStudents.value = []
@@ -812,7 +844,11 @@ export default {
           main_teacher_id: formData.value.mainTeacherId,
           rate_per_hour: Number(rate),
           default_duration_hours: duration,
-          active: formData.value.active
+          active: formData.value.active,
+          whatsapp_group_name: String(formData.value.whatsappGroupName || '').trim(),
+          whatsapp_group_invite_link: String(
+            formData.value.whatsappGroupInviteLink || ''
+          ).trim()
         }
         if (showEditModal.value && editingId.value) {
           await api.put(`/api/classes/${editingId.value}`, classData)
@@ -874,7 +910,9 @@ export default {
         mainTeacherId: '',
         ratePerHour: null,
         defaultDurationHours: 2,
-        active: true
+        active: true,
+        whatsappGroupName: '',
+        whatsappGroupInviteLink: ''
       }
       formSelectedStudents.value = []
       initialActiveStudentIds.value = new Set()
@@ -963,7 +1001,7 @@ export default {
 }
 
 .class-name-link {
-  color: var(--color-primary, #4f46e5);
+  color: var(--color-primary);
   font-weight: 600;
   text-decoration: none;
 }
@@ -1025,8 +1063,8 @@ export default {
   align-items: center;
   gap: 4px;
   padding: 4px 8px 4px 10px;
-  background: #eef2ff;
-  border: 1px solid #c7d2fe;
+  background: var(--color-primary-light);
+  border: 1px solid #f3d5b0;
   border-radius: 999px;
   font-size: 0.85rem;
   color: #312e81;
@@ -1039,7 +1077,7 @@ export default {
   font-size: 1.1rem;
   line-height: 1;
   padding: 0 0 0 2px;
-  color: #6366f1;
+  color: var(--color-primary);
 }
 .student-chip-remove:hover {
   color: #b91c1c;
@@ -1110,12 +1148,12 @@ export default {
 }
 
 .time-trigger:hover {
-  border-color: var(--color-primary, #4f46e5);
+  border-color: var(--color-primary);
 }
 
 .time-trigger-open {
-  border-color: var(--color-primary, #4f46e5);
-  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.15);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(232, 135, 42, 0.15);
   outline: none;
 }
 
@@ -1142,7 +1180,7 @@ export default {
 
 .time-trigger-open .time-trigger-icon {
   transform: rotate(180deg);
-  color: var(--color-primary, #4f46e5);
+  color: var(--color-primary);
 }
 
 .time-dropdown {
@@ -1176,12 +1214,12 @@ export default {
 }
 
 .time-option:hover {
-  background: var(--color-primary-light, #eef2ff);
+  background: var(--color-primary-light);
 }
 
 .time-option-selected {
-  background: var(--color-primary-light, #eef2ff);
-  color: var(--color-primary, #4f46e5);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
   font-weight: 500;
 }
 
@@ -1237,8 +1275,8 @@ export default {
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  background: #eef2ff;
-  color: #4f46e5;
+  background: var(--color-primary-light);
+  color: var(--color-primary);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.02em;

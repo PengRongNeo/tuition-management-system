@@ -904,11 +904,25 @@ function monthKeyFields (lessonDate) {
   return mk ? { month_key: mk, monthKey: mk } : {}
 }
 
+function resolveWhatsappGroupFields(body) {
+  const name = String(
+    body?.whatsapp_group_name ?? body?.whatsappGroupName ?? ''
+  ).trim()
+  const link = String(
+    body?.whatsapp_group_invite_link ?? body?.whatsappGroupInviteLink ?? ''
+  ).trim()
+  return {
+    whatsapp_group_name: name,
+    whatsapp_group_invite_link: link
+  }
+}
+
 app.post('/api/classes', requireAuth, async (req, res) => {
   try {
     const { name, subject, level, stream, day_of_week, start_time, end_time, main_teacher_id, active } = req.body || {}
     const rateHour = resolveHourlyRate(req.body)
     const defaultDuration = resolveDefaultDurationHours(req.body)
+    const whatsappGroup = resolveWhatsappGroupFields(req.body)
     const ref = await db.collection('classes').add({
       name: name || '',
       subject: subject || '',
@@ -921,6 +935,7 @@ app.post('/api/classes', requireAuth, async (req, res) => {
       rate_per_hour: rateHour,
       default_duration_hours: defaultDuration,
       active: active !== false,
+      ...whatsappGroup,
       created_at: admin.firestore.FieldValue.serverTimestamp()
     })
     res.json({ id: ref.id })
@@ -934,6 +949,7 @@ app.put('/api/classes/:id', requireAuth, async (req, res) => {
     const { name, subject, level, stream, day_of_week, start_time, end_time, main_teacher_id, active } = req.body || {}
     const rateHour = resolveHourlyRate(req.body)
     const defaultDuration = resolveDefaultDurationHours(req.body)
+    const whatsappGroup = resolveWhatsappGroupFields(req.body)
     await db.collection('classes').doc(req.params.id).update({
       name: name ?? '',
       subject: subject ?? '',
@@ -945,7 +961,8 @@ app.put('/api/classes/:id', requireAuth, async (req, res) => {
       main_teacher_id: main_teacher_id ?? '',
       rate_per_hour: rateHour,
       default_duration_hours: defaultDuration,
-      active: active !== false
+      active: active !== false,
+      ...whatsappGroup
     })
     res.json({ ok: true })
   } catch (e) {
@@ -1146,6 +1163,11 @@ app.get('/api/students', requireAuth, async (req, res) => {
             id: ed.id,
             classId: ed.class_id,
             className: cls.name,
+            subject: cls.subject || '',
+            day_of_week: cls.day_of_week || '',
+            start_time: cls.start_time || '',
+            end_time: cls.end_time || '',
+            active: cls.active !== false,
             join_date: ed.join_date,
             ratePerHour: rate,
             defaultDurationHours: duration,
@@ -1182,7 +1204,13 @@ app.get('/api/students/:id', requireAuth, async (req, res) => {
         totalRatePerLesson += rate
         enrolledClasses.push({
           id: e.id,
+          classId: ed.class_id,
           className: cls.name,
+          subject: cls.subject || '',
+          day_of_week: cls.day_of_week || '',
+          start_time: cls.start_time || '',
+          end_time: cls.end_time || '',
+          active: cls.active !== false,
           join_date: ed.join_date,
           ratePerHour: rate,
           defaultDurationHours: duration,
@@ -1207,6 +1235,8 @@ app.post('/api/students', requireAuth, async (req, res) => {
       parent_name: body.parent_name || '',
       parent_contact: body.parent_contact || '',
       parent_email: body.parent_email || '',
+      mobile_number: (body.mobile_number || '').toString().trim(),
+      birthday: (body.birthday || '').toString().trim(),
       status: body.status || 'active',
       created_at: admin.firestore.FieldValue.serverTimestamp()
     })
@@ -1218,7 +1248,17 @@ app.post('/api/students', requireAuth, async (req, res) => {
 
 app.put('/api/students/:id', requireAuth, async (req, res) => {
   try {
-    const { name, school, level, parent_name, parent_contact, parent_email, status } = req.body || {}
+    const {
+      name,
+      school,
+      level,
+      parent_name,
+      parent_contact,
+      parent_email,
+      mobile_number,
+      birthday,
+      status
+    } = req.body || {}
     const update = {}
     if (name !== undefined) update.name = name
     if (school !== undefined) update.school = school
@@ -1226,6 +1266,12 @@ app.put('/api/students/:id', requireAuth, async (req, res) => {
     if (parent_name !== undefined) update.parent_name = parent_name
     if (parent_contact !== undefined) update.parent_contact = parent_contact
     if (parent_email !== undefined) update.parent_email = parent_email
+    if (mobile_number !== undefined) {
+      update.mobile_number = (mobile_number || '').toString().trim()
+    }
+    if (birthday !== undefined) {
+      update.birthday = (birthday || '').toString().trim()
+    }
     if (status !== undefined) update.status = status
     await db.collection('students').doc(req.params.id).update(update)
     res.json({ ok: true })
