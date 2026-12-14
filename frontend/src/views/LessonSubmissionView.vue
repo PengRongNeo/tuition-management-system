@@ -65,8 +65,8 @@
           </div>
 
           <div class="form-group">
-            <label>Lesson Description *</label>
-            <textarea v-model="formData.description" required placeholder="What was covered in this lesson?"></textarea>
+            <label>Lesson Description</label>
+            <textarea v-model="formData.description" placeholder="What was covered in this lesson? (optional)"></textarea>
           </div>
 
           <div class="form-group">

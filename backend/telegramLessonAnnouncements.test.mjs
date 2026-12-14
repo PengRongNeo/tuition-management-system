@@ -129,14 +129,14 @@ describe('idempotency ids and overrides', () => {
   })
 
   it('resolves class overrides over global settings', () => {
-    const settings = { preLessonEnabled: false, postLessonEnabled: true }
+    const settings = { preLessonEnabled: true, postLessonEnabled: true }
     assert.equal(
       resolveClassAutomationEnabled(
-        { automation_overrides: { preLessonEnabled: true } },
+        { automation_overrides: { preLessonEnabled: false } },
         settings,
         'pre_lesson'
       ),
-      true
+      false
     )
     assert.equal(
       resolveClassAutomationEnabled(
@@ -148,7 +148,7 @@ describe('idempotency ids and overrides', () => {
     )
     assert.equal(
       resolveClassAutomationEnabled({}, settings, 'pre_lesson'),
-      false
+      true
     )
     assert.equal(
       resolveClassAutomationEnabled({}, settings, 'post_lesson'),

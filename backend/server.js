@@ -291,36 +291,79 @@ app
     }
   })
 
-// --- Cron: Telegram lesson reminders (e.g. cron-job.org; GET with CRON_SECRET) ---
-async function handleTelegramLessonRemindersCron (req, res) {
-  try {
-    const authHeader = req.headers.authorization || ''
-    const cronSecret = process.env.CRON_SECRET
-    const xCronRaw = req.headers['x-cron-secret']
-    const xCronSec = Array.isArray(xCronRaw) ? xCronRaw[0] : xCronRaw
-
-    if (
-      cronSecret &&
-      authHeader !== `Bearer ${cronSecret}` &&
-      xCronSec !== cronSecret
-    ) {
-      return res.status(401).json({ error: 'Unauthorized' })
-    }
-
-    const result = await runTelegramLessonReminders({ db, admin, log: console.log })
-
-    return res.json({
-      ok: true,
-      source: 'cron',
-      result
-    })
-  } catch (error) {
-    console.error('Telegram reminder cron failed:', error)
-    return res.status(500).json({
-      ok: false,
-      error: error.message || 'Cron failed'
-    })
+/**
+ * Shared cron auth (existing CRON_SECRET). Used by the production ~5‑minute
+ * trigger that already hits /api/cron/telegram-lesson-reminders.
+ */
+function assertCronAuthorized (req, res) {
+  const cronSecret = process.env.CRON_SECRET
+  const xCronRaw = req.headers['x-cron-secret']
+  const xCronSec = Array.isArray(xCronRaw) ? xCronRaw[0] : xCronRaw
+  const authHeader = req.headers.authorization || ''
+  if (
+    cronSecret &&
+    authHeader !== `Bearer ${cronSecret}` &&
+    xCronSec !== cronSecret
+  ) {
+    res.status(401).json({ error: 'Unauthorized' })
+    return false
   }
+  return true
+}
+
+/**
+ * Production cron entrypoint.
+ * Runs teacher submission reminders AND pre-lesson student announcements on the
+ * same trigger. Each process is isolated: one failure does not skip the other.
+ * Post-lesson announcements are NOT cron-driven — they fire after lesson submit.
+ */
+async function handleTelegramLessonRemindersCron (req, res) {
+  if (!assertCronAuthorized(req, res)) return
+
+  const dryRun =
+    req.query?.dryRun === '1' ||
+    req.query?.dry_run === '1' ||
+    String(req.query?.dryRun || '').toLowerCase() === 'true'
+
+  const teacherReminders = { ok: false, result: null, error: null }
+  const preLessonAnnouncements = { ok: false, result: null, error: null }
+
+  try {
+    teacherReminders.result = await runTelegramLessonReminders({
+      db,
+      admin,
+      log: console.log
+    })
+    teacherReminders.ok = true
+  } catch (error) {
+    teacherReminders.error = error?.message || 'Teacher reminder cron failed'
+    console.error('[cron] teacher reminders failed:', error)
+  }
+
+  try {
+    preLessonAnnouncements.result = await runPreLessonAnnouncementTick({
+      db,
+      admin,
+      log: console.log,
+      dryRunOverride: dryRun ? true : null
+    })
+    preLessonAnnouncements.ok = true
+  } catch (error) {
+    preLessonAnnouncements.error =
+      error?.message || 'Pre-lesson announcement cron failed'
+    console.error('[cron] pre-lesson announcements failed:', error)
+  }
+
+  const ok = teacherReminders.ok || preLessonAnnouncements.ok
+  return res.status(ok ? 200 : 500).json({
+    ok,
+    source: 'cron',
+    dryRun: Boolean(dryRun),
+    teacherReminders,
+    preLessonAnnouncements,
+    // Backward-compatible field used by older cron monitors
+    result: teacherReminders.result
+  })
 }
 
 app.get(
@@ -328,20 +371,11 @@ app.get(
   handleTelegramLessonRemindersCron
 )
 
-// --- Cron: student lesson announcements (second Telegram bot; pre-lesson) ---
+// Optional alias — same auth + pre-lesson only. Prefer the combined entrypoint above
+// so production keeps a single cron-job.org (or similar) schedule.
 async function handleLessonAnnouncementsCron (req, res) {
+  if (!assertCronAuthorized(req, res)) return
   try {
-    const cronSecret = process.env.CRON_SECRET
-    const xCronRaw = req.headers['x-cron-secret']
-    const xCronSec = Array.isArray(xCronRaw) ? xCronRaw[0] : xCronRaw
-    const authHeader = req.headers.authorization
-    if (
-      cronSecret &&
-      authHeader !== `Bearer ${cronSecret}` &&
-      xCronSec !== cronSecret
-    ) {
-      return res.status(401).json({ error: 'Unauthorized' })
-    }
     const dryRun =
       req.query?.dryRun === '1' ||
       req.query?.dry_run === '1' ||

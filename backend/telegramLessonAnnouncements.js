@@ -69,8 +69,9 @@ const NO_HOMEWORK_RE =
 
 export function defaultAutomationSettings () {
   return {
-    preLessonEnabled: false,
-    postLessonEnabled: false,
+    // On by default — no admin UI required for day-before + post-submit sends.
+    preLessonEnabled: true,
+    postLessonEnabled: true,
     preLessonDaysBefore: 1,
     preLessonSendTime: '08:00',
     postLessonDelayMinutes: 0,
