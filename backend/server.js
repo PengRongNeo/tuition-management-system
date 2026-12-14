@@ -9,6 +9,24 @@ import {
   runTelegramLessonReminders,
   processTelegramWebhook
 } from './telegramLessonReminders.js'
+import {
+  ANNOUNCEMENT_LOG_COLLECTION,
+  ANNOUNCEMENT_SETTINGS_COLLECTION,
+  ANNOUNCEMENT_SETTINGS_DOC,
+  defaultAutomationSettings,
+  getAnnouncementBotCredentials,
+  loadAutomationSettings,
+  previewPreLessonAnnouncement,
+  regenerateAndResendLog,
+  resolveClassAutomationEnabled,
+  MESSAGE_TYPE_POST,
+  runPreLessonAnnouncementTick,
+  sendTestAnnouncementNotification,
+  enqueuePostLessonAnnouncement
+} from './telegramLessonAnnouncements.js'
+import {
+  getDateYmdInTZ
+} from './telegramLessonReminders.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -308,6 +326,49 @@ async function handleTelegramLessonRemindersCron (req, res) {
 app.get(
   ['/api/cron/telegram-lesson-reminders', '/api/cron/telegram-lesson-reminders/'],
   handleTelegramLessonRemindersCron
+)
+
+// --- Cron: student lesson announcements (second Telegram bot; pre-lesson) ---
+async function handleLessonAnnouncementsCron (req, res) {
+  try {
+    const cronSecret = process.env.CRON_SECRET
+    const xCronRaw = req.headers['x-cron-secret']
+    const xCronSec = Array.isArray(xCronRaw) ? xCronRaw[0] : xCronRaw
+    const authHeader = req.headers.authorization
+    if (
+      cronSecret &&
+      authHeader !== `Bearer ${cronSecret}` &&
+      xCronSec !== cronSecret
+    ) {
+      return res.status(401).json({ error: 'Unauthorized' })
+    }
+    const dryRun =
+      req.query?.dryRun === '1' ||
+      req.query?.dry_run === '1' ||
+      String(req.query?.dryRun || '').toLowerCase() === 'true'
+    const result = await runPreLessonAnnouncementTick({
+      db,
+      admin,
+      log: console.log,
+      dryRunOverride: dryRun ? true : null
+    })
+    res.json({
+      ok: true,
+      source: 'cron',
+      dryRun: Boolean(dryRun || result.dryRun),
+      ...result
+    })
+  } catch (error) {
+    console.error('Lesson announcement cron failed:', error)
+    res.status(500).json({
+      error: error.message || 'Cron failed'
+    })
+  }
+}
+
+app.get(
+  ['/api/cron/lesson-announcements', '/api/cron/lesson-announcements/'],
+  handleLessonAnnouncementsCron
 )
 
 // Auth middleware: verify Firebase ID token
@@ -623,6 +684,49 @@ app.post('/api/public/lesson-submit', async (req, res) => {
       })
     }
     await batch.commit()
+
+    // Post-lesson announcement (second bot). Never block or fail the submission.
+    try {
+      const classDocForAnnounce = await db.collection('classes').doc(classId).get()
+      const classDataForAnnounce = classDocForAnnounce.exists
+        ? classDocForAnnounce.data()
+        : { name: className }
+      const announceSettings = await loadAutomationSettings(db)
+      if (
+        resolveClassAutomationEnabled(
+          classDataForAnnounce,
+          announceSettings,
+          MESSAGE_TYPE_POST
+        )
+      ) {
+        enqueuePostLessonAnnouncement({
+          db,
+          admin,
+          lessonId: lessonRef.id,
+          lessonData: {
+            class_id: classId,
+            classId,
+            class_name: className,
+            className,
+            lesson_date: lessonDate,
+            lessonDate,
+            description: description || '',
+            homework: homework || '',
+            lesson_timing: timingTrimmed,
+            lessonTiming: timingTrimmed
+          },
+          classData: classDataForAnnounce,
+          settings: announceSettings,
+          delayMinutes: announceSettings.postLessonDelayMinutes
+        })
+      }
+    } catch (announceErr) {
+      console.error(
+        '[lesson announcements] post-submit hook error:',
+        announceErr?.message || announceErr
+      )
+    }
+
     res.json({ id: lessonRef.id })
   } catch (e) {
     res.status(500).json({ error: e.message || 'Submit failed' })
@@ -917,12 +1021,39 @@ function resolveWhatsappGroupFields(body) {
   }
 }
 
+/** Optional per-class automation overrides: true | false | null (inherit). */
+function resolveAutomationOverrideFields(body) {
+  const raw =
+    body?.automation_overrides ?? body?.automationOverrides ?? null
+  if (!raw || typeof raw !== 'object') {
+    return {}
+  }
+  const normalize = (v) => {
+    if (v === true || v === 'true' || v === 'on' || v === 'enabled') return true
+    if (v === false || v === 'false' || v === 'off' || v === 'disabled') return false
+    return null
+  }
+  const pre = normalize(
+    raw.preLessonEnabled ?? raw.pre_lesson_enabled
+  )
+  const post = normalize(
+    raw.postLessonEnabled ?? raw.post_lesson_enabled
+  )
+  return {
+    automation_overrides: {
+      preLessonEnabled: pre,
+      postLessonEnabled: post
+    }
+  }
+}
+
 app.post('/api/classes', requireAuth, async (req, res) => {
   try {
     const { name, subject, level, stream, day_of_week, start_time, end_time, main_teacher_id, active } = req.body || {}
     const rateHour = resolveHourlyRate(req.body)
     const defaultDuration = resolveDefaultDurationHours(req.body)
     const whatsappGroup = resolveWhatsappGroupFields(req.body)
+    const automationOverrides = resolveAutomationOverrideFields(req.body)
     const ref = await db.collection('classes').add({
       name: name || '',
       subject: subject || '',
@@ -936,6 +1067,7 @@ app.post('/api/classes', requireAuth, async (req, res) => {
       default_duration_hours: defaultDuration,
       active: active !== false,
       ...whatsappGroup,
+      ...automationOverrides,
       created_at: admin.firestore.FieldValue.serverTimestamp()
     })
     res.json({ id: ref.id })
@@ -950,7 +1082,8 @@ app.put('/api/classes/:id', requireAuth, async (req, res) => {
     const rateHour = resolveHourlyRate(req.body)
     const defaultDuration = resolveDefaultDurationHours(req.body)
     const whatsappGroup = resolveWhatsappGroupFields(req.body)
-    await db.collection('classes').doc(req.params.id).update({
+    const automationOverrides = resolveAutomationOverrideFields(req.body)
+    const update = {
       name: name ?? '',
       subject: subject ?? '',
       level: level ?? '',
@@ -963,7 +1096,19 @@ app.put('/api/classes/:id', requireAuth, async (req, res) => {
       default_duration_hours: defaultDuration,
       active: active !== false,
       ...whatsappGroup
-    })
+    }
+    if (Object.keys(automationOverrides).length) {
+      Object.assign(update, automationOverrides)
+    } else if (
+      req.body?.automation_overrides !== undefined ||
+      req.body?.automationOverrides !== undefined
+    ) {
+      update.automation_overrides = {
+        preLessonEnabled: null,
+        postLessonEnabled: null
+      }
+    }
+    await db.collection('classes').doc(req.params.id).update(update)
     res.json({ ok: true })
   } catch (e) {
     res.status(500).json({ error: e.message })
@@ -983,6 +1128,184 @@ app.delete('/api/classes/:id', requireAuth, async (req, res) => {
     for (const e of enrSnap.docs) await e.ref.delete()
     await db.collection('classes').doc(classId).delete()
     res.json({ ok: true })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// --- Admin: lesson announcement automation (second Telegram bot) ---
+app.get('/api/automation/settings', requireAuth, async (req, res) => {
+  try {
+    const settings = await loadAutomationSettings(db)
+    const creds = getAnnouncementBotCredentials()
+    res.json({
+      settings,
+      botConfigured: Boolean(creds.token && creds.chatId),
+      botTokenPresent: Boolean(creds.token),
+      botChatIdPresent: Boolean(creds.chatId)
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.put('/api/automation/settings', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {}
+    const defaults = defaultAutomationSettings()
+    const next = {
+      preLessonEnabled: body.preLessonEnabled === true,
+      postLessonEnabled: body.postLessonEnabled === true,
+      dryRun: body.dryRun === true,
+      preLessonDaysBefore: Number.isFinite(Number(body.preLessonDaysBefore))
+        ? Math.max(0, Math.min(14, Number(body.preLessonDaysBefore)))
+        : defaults.preLessonDaysBefore,
+      preLessonSendTime:
+        String(body.preLessonSendTime || defaults.preLessonSendTime).trim() ||
+        defaults.preLessonSendTime,
+      postLessonDelayMinutes: Number.isFinite(Number(body.postLessonDelayMinutes))
+        ? Math.max(0, Math.min(24 * 60, Number(body.postLessonDelayMinutes)))
+        : defaults.postLessonDelayMinutes,
+      timezone:
+        String(body.timezone || defaults.timezone).trim() || defaults.timezone,
+      preLessonTemplate:
+        String(body.preLessonTemplate || '').trim() || defaults.preLessonTemplate,
+      postLessonTemplate:
+        String(body.postLessonTemplate || '').trim() || defaults.postLessonTemplate,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }
+    await db
+      .collection(ANNOUNCEMENT_SETTINGS_COLLECTION)
+      .doc(ANNOUNCEMENT_SETTINGS_DOC)
+      .set(next, { merge: true })
+    const settings = await loadAutomationSettings(db)
+    res.json({ ok: true, settings })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/automation/test-notification', requireAuth, async (req, res) => {
+  try {
+    const delivery = await sendTestAnnouncementNotification({ db, admin })
+    res.json({
+      ok: delivery.overallStatus === 'sent' || delivery.overallStatus === 'partial',
+      status: delivery.overallStatus,
+      telegram: delivery.telegram
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/automation/preview/pre-lesson', requireAuth, async (req, res) => {
+  try {
+    const classId = String(req.body?.classId || req.body?.class_id || '').trim()
+    const lessonDate = String(req.body?.lessonDate || req.body?.lesson_date || '').slice(0, 10)
+    if (!classId || !/^\d{4}-\d{2}-\d{2}$/.test(lessonDate)) {
+      return res.status(400).json({ error: 'classId and lessonDate (YYYY-MM-DD) required' })
+    }
+    const classDoc = await db.collection('classes').doc(classId).get()
+    if (!classDoc.exists) return res.status(404).json({ error: 'Class not found' })
+    const settings = await loadAutomationSettings(db)
+    const preview = await previewPreLessonAnnouncement({
+      db,
+      classId,
+      classData: classDoc.data(),
+      lessonDate,
+      settings
+    })
+    res.json({ ok: true, preview, dryRunNote: 'Preview only — nothing was sent to Telegram.' })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.get('/api/automation/history', requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(200, Math.max(1, Number(req.query?.limit) || 50))
+    const type = String(req.query?.type || '').trim()
+    // Avoid composite index requirement when filtering — filter in memory for small limits.
+    const snap = await db.collection(ANNOUNCEMENT_LOG_COLLECTION).limit(300).get()
+    let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    if (type) rows = rows.filter((r) => r.messageType === type)
+    rows.sort((a, b) => {
+      const at = a.createdAt?.toMillis?.() || a.scheduledAt || ''
+      const bt = b.createdAt?.toMillis?.() || b.scheduledAt || ''
+      if (typeof at === 'number' && typeof bt === 'number') return bt - at
+      return String(bt).localeCompare(String(at))
+    })
+    res.json(rows.slice(0, limit))
+  } catch (e) {
+    // Fallback without order if index missing
+    try {
+      const snap = await db.collection(ANNOUNCEMENT_LOG_COLLECTION).limit(100).get()
+      res.json(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+    } catch (e2) {
+      res.status(500).json({ error: e2.message || e.message })
+    }
+  }
+})
+
+app.get('/api/automation/history/:id', requireAuth, async (req, res) => {
+  try {
+    const snap = await db.collection(ANNOUNCEMENT_LOG_COLLECTION).doc(req.params.id).get()
+    if (!snap.exists) return res.status(404).json({ error: 'Not found' })
+    res.json({ id: snap.id, ...snap.data() })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/automation/history/:id/resend', requireAuth, async (req, res) => {
+  try {
+    const dryRun =
+      req.body?.dryRun === true ||
+      req.query?.dryRun === '1'
+    const result = await regenerateAndResendLog({
+      db,
+      admin,
+      logId: req.params.id,
+      dryRun
+    })
+    if (result?.error) return res.status(404).json(result)
+    res.json({ ok: true, ...result })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/automation/run-pre-lesson', requireAuth, async (req, res) => {
+  try {
+    const dryRun = req.body?.dryRun !== false // default dry-run for manual admin runs
+    const result = await runPreLessonAnnouncementTick({
+      db,
+      admin,
+      log: console.log,
+      dryRunOverride: dryRun,
+      // Allow forcing outside the time window by temporarily treating "now" as send time —
+      // for manual runs we bypass window via a dedicated path:
+      now: new Date()
+    })
+    // Manual admin trigger should ignore outsideWindow — re-run classes for target date when forced.
+    if (result.outsideWindow && req.body?.force === true) {
+      const settings = await loadAutomationSettings(db)
+      settings.dryRun = dryRun
+      // Force by calling tick with a synthetic "now" at send time today.
+      const [hh, mm] = String(settings.preLessonSendTime || '18:00').split(':')
+      const tz = settings.timezone || 'Asia/Singapore'
+      const today = getDateYmdInTZ(new Date(), tz)
+      const synthetic = new Date(`${today}T${String(hh).padStart(2, '0')}:${String(mm || '0').padStart(2, '0')}:30+08:00`)
+      const forced = await runPreLessonAnnouncementTick({
+        db,
+        admin,
+        log: console.log,
+        dryRunOverride: dryRun,
+        now: synthetic
+      })
+      return res.json({ ok: true, forced: true, dryRun, ...forced })
+    }
+    res.json({ ok: true, dryRun, ...result })
   } catch (e) {
     res.status(500).json({ error: e.message })
   }
@@ -1945,13 +2268,10 @@ app.get('/api/dashboard', requireAuth, async (req, res) => {
   }
 })
 
-// Telegram lesson reminders: long-running Node server polls every 5 minutes.
-// On Vercel, disable polling; use cron-job.org (or similar) to GET /api/cron/telegram-lesson-reminders.
+// Telegram lesson reminders + student announcements: long-running Node polls every 5 minutes.
+// On Vercel, disable polling; use cron-job.org (or similar) to hit the cron routes.
 const TELEGRAM_POLL_MS = 5 * 60 * 1000
-if (process.env.TELEGRAM_BOT_TOKEN && process.env.APP_BASE_URL && !process.env.VERCEL) {
-  // The HTTP middleware lazily initializes Firebase, but this background timer
-  // can fire before any request arrives, so `db` would still be null. Make
-  // sure Firebase is ready before each run.
+if (!process.env.VERCEL) {
   const runRemindersTick = () => {
     try {
       initializeFirebaseAdmin()
@@ -1959,9 +2279,19 @@ if (process.env.TELEGRAM_BOT_TOKEN && process.env.APP_BASE_URL && !process.env.V
       console.error('[telegram reminders] firebase init failed:', e?.message || e)
       return
     }
-    runTelegramLessonReminders({ db, admin, log: console.log }).catch((e) =>
-      console.error('[telegram reminders]', e)
-    )
+    if (process.env.TELEGRAM_BOT_TOKEN && process.env.APP_BASE_URL) {
+      runTelegramLessonReminders({ db, admin, log: console.log }).catch((e) =>
+        console.error('[telegram reminders]', e)
+      )
+    }
+    if (
+      process.env.TELEGRAM_LESSON_REMINDER_BOT_TOKEN &&
+      process.env.TELEGRAM_LESSON_REMINDER_CHAT_ID
+    ) {
+      runPreLessonAnnouncementTick({ db, admin, log: console.log }).catch((e) =>
+        console.error('[lesson announcements]', e)
+      )
+    }
   }
   setTimeout(runRemindersTick, 20_000)
   setInterval(runRemindersTick, TELEGRAM_POLL_MS)

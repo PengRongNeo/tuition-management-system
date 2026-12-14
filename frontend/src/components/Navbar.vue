@@ -70,7 +70,8 @@ export default {
       { to: '/classes', label: 'Classes' },
       { to: '/teachers', label: 'Teachers' },
       { to: '/students', label: 'Students & Fees' },
-      { to: '/past-data', label: 'View Past Data' }
+      { to: '/past-data', label: 'View Past Data' },
+      { to: '/automation', label: 'Automation' }
     ]
 
     const closeMobileNav = () => {

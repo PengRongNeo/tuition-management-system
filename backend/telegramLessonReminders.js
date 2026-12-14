@@ -81,22 +81,57 @@ function formatLessonDateLabel (ymd, timeZone) {
   }).format(new Date(utcNoon))
 }
 
-export async function telegramSendMessage (token, chatId, text) {
-  const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      disable_web_page_preview: true
+/**
+ * Send a Telegram message. Returns delivery details (message_id when available).
+ * Plain text only — no parse_mode (WhatsApp-safe copy/paste).
+ */
+export async function telegramSendMessageDetailed (token, chatId, text) {
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        disable_web_page_preview: true
+      })
     })
-  })
-  const data = await r.json().catch(() => ({}))
-  if (!data.ok) {
-    console.error('[telegram] sendMessage failed', data)
-    return false
+    const data = await r.json().catch(() => ({}))
+    if (!data.ok) {
+      console.error('[telegram] sendMessage failed', data)
+      return {
+        ok: false,
+        messageId: null,
+        error: data.description || data.error_code || 'sendMessage failed'
+      }
+    }
+    return {
+      ok: true,
+      messageId: data.result?.message_id ?? null,
+      error: null
+    }
+  } catch (e) {
+    console.error('[telegram] sendMessage exception', e)
+    return {
+      ok: false,
+      messageId: null,
+      error: e?.message || 'sendMessage exception'
+    }
   }
-  return true
+}
+
+/** Backward-compatible boolean wrapper around telegramSendMessageDetailed. */
+export async function telegramSendMessage (token, chatId, text) {
+  const result = await telegramSendMessageDetailed(token, chatId, text)
+  return result.ok
+}
+
+export {
+  parseTimeToMinutes,
+  getDateYmdInTZ,
+  getWeekdayLongInTZ,
+  getNowMinutesInTZ,
+  formatLessonDateLabel
 }
 
 async function lessonExistsForClassDate (db, classId, ymd) {

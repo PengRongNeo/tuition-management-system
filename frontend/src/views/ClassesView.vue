@@ -274,6 +274,25 @@
                 Existing group invite link only (admins). Opening the link does not send a message.
               </p>
             </div>
+            <div class="form-group">
+              <label for="class-auto-pre">Pre-lesson automation</label>
+              <select id="class-auto-pre" v-model="formData.automationPreLesson">
+                <option value="inherit">Inherit global setting</option>
+                <option value="on">Enabled for this class</option>
+                <option value="off">Disabled for this class</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="class-auto-post">Post-lesson automation</label>
+              <select id="class-auto-post" v-model="formData.automationPostLesson">
+                <option value="inherit">Inherit global setting</option>
+                <option value="on">Enabled for this class</option>
+                <option value="off">Disabled for this class</option>
+              </select>
+              <p class="form-hint">
+                Global defaults are under Automation. New automations stay off until enabled there.
+              </p>
+            </div>
             <div class="form-students-section">
               <h3 class="form-students-title">Students in this Class</h3>
               <p class="form-students-help">
@@ -386,7 +405,9 @@ export default {
       defaultDurationHours: 2,
       active: true,
       whatsappGroupName: '',
-      whatsappGroupInviteLink: ''
+      whatsappGroupInviteLink: '',
+      automationPreLesson: 'inherit',
+      automationPostLesson: 'inherit'
     })
     const editingId = ref(null)
     const formSelectedStudents = ref([]) // { id, name }[]
@@ -729,6 +750,18 @@ export default {
       )
     }
 
+    const overrideToSelect = (value) => {
+      if (value === true) return 'on'
+      if (value === false) return 'off'
+      return 'inherit'
+    }
+
+    const selectToOverride = (value) => {
+      if (value === 'on') return true
+      if (value === 'off') return false
+      return null
+    }
+
     const openCreateModal = () => {
       formSelectedStudents.value = []
       initialActiveStudentIds.value = new Set()
@@ -769,7 +802,17 @@ export default {
         whatsappGroupInviteLink:
           classItem.whatsapp_group_invite_link ||
           classItem.whatsappGroupInviteLink ||
-          ''
+          '',
+        automationPreLesson: overrideToSelect(
+          classItem.automation_overrides?.preLessonEnabled ??
+            classItem.automation_overrides?.pre_lesson_enabled ??
+            classItem.automationOverrides?.preLessonEnabled
+        ),
+        automationPostLesson: overrideToSelect(
+          classItem.automation_overrides?.postLessonEnabled ??
+            classItem.automation_overrides?.post_lesson_enabled ??
+            classItem.automationOverrides?.postLessonEnabled
+        )
       }
       onDayChange() // clear start/end if outside selected day's time range
       formSelectedStudents.value = []
@@ -848,7 +891,11 @@ export default {
           whatsapp_group_name: String(formData.value.whatsappGroupName || '').trim(),
           whatsapp_group_invite_link: String(
             formData.value.whatsappGroupInviteLink || ''
-          ).trim()
+          ).trim(),
+          automation_overrides: {
+            preLessonEnabled: selectToOverride(formData.value.automationPreLesson),
+            postLessonEnabled: selectToOverride(formData.value.automationPostLesson)
+          }
         }
         if (showEditModal.value && editingId.value) {
           await api.put(`/api/classes/${editingId.value}`, classData)
@@ -912,7 +959,9 @@ export default {
         defaultDurationHours: 2,
         active: true,
         whatsappGroupName: '',
-        whatsappGroupInviteLink: ''
+        whatsappGroupInviteLink: '',
+        automationPreLesson: 'inherit',
+        automationPostLesson: 'inherit'
       }
       formSelectedStudents.value = []
       initialActiveStudentIds.value = new Set()
