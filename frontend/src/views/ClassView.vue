@@ -101,9 +101,13 @@
               <button @click="copyLink" class="btn btn-secondary">
                 Copy Submission Link
               </button>
+              <button type="button" class="btn btn-secondary" @click="openRescheduleModal">
+                Reschedule a session
+              </button>
             </div>
             <p style="margin-top: 15px; font-size: 12px; color: #666;">
               Share this link with teachers to submit lessons for this class.
+              Use reschedule when too many students are absent — pick a new date and time.
             </p>
           </div>
         </div>
@@ -131,19 +135,31 @@
                   <td>{{ formatDate(lesson.lesson_date) }}</td>
                   <td>{{ lesson.teacherName }}</td>
                   <td>
-                    <span v-if="isMissedLesson(lesson)">{{ lesson.remark || lesson.remarks || '—' }}</span>
+                    <span v-if="isRescheduledLesson(lesson)">{{ lesson.remark || lesson.remarks || 'Rescheduled' }}</span>
+                    <span v-else-if="isMissedLesson(lesson)">{{ lesson.remark || lesson.remarks || '—' }}</span>
                     <span v-else>{{ lesson.description || 'No description' }}</span>
                   </td>
                   <td>
                     <span
-                      v-if="isMissedLesson(lesson)"
+                      v-if="isRescheduledLesson(lesson)"
+                      class="badge"
+                      style="background:#dbeafe;color:#1e40af;font-weight:600;"
+                    >Rescheduled</span>
+                    <span
+                      v-else-if="isMissedLesson(lesson)"
                       class="badge"
                       style="background:#ffedd5;color:#9a3412;font-weight:600;"
                     >Missed</span>
                     <span v-else class="badge badge-success">Conducted</span>
                   </td>
                   <td>
-                    <span v-if="isMissedLesson(lesson)">Missed (no charge)</span>
+                    <span v-if="isRescheduledLesson(lesson)">
+                      → {{ lesson.rescheduled_to_date || lesson.rescheduledToDate || '—' }}
+                      <template v-if="lesson.rescheduled_to_start || lesson.rescheduledToStart">
+                        {{ lesson.rescheduled_to_start || lesson.rescheduledToStart }}–{{ lesson.rescheduled_to_end || lesson.rescheduledToEnd }}
+                      </template>
+                    </span>
+                    <span v-else-if="isMissedLesson(lesson)">Missed (no charge)</span>
                     <template v-else>
                       {{ getPresentCount(lesson.attendance) }} / {{ getTotalCount(lesson.attendance) }}
                     </template>
@@ -164,6 +180,57 @@
                         {{ deletingLessonId === lesson.id ? 'Deleting...' : 'Delete' }}
                       </button>
                     </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Upcoming lessons</h2>
+          <p class="upcoming-hint">
+            Scheduled sessions for this month and next month (breaks and already-logged dates excluded).
+          </p>
+          <div v-if="upcomingLoading" class="loading">Loading upcoming lessons...</div>
+          <div v-else-if="upcomingLessons.length === 0" class="loading">
+            No upcoming lessons in this month or next month.
+          </div>
+          <div v-else class="table-wrapper">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Teacher</th>
+                  <th>Description / remark</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in upcomingLessons" :key="row.key">
+                  <td>
+                    {{ formatDate(row.date) }}
+                    <span v-if="row.timeLabel" class="upcoming-time">{{ row.timeLabel }}</span>
+                  </td>
+                  <td>{{ row.teacherName }}</td>
+                  <td>{{ row.remark || '—' }}</td>
+                  <td>
+                    <span class="badge" style="background:#e0f2fe;color:#075985;font-weight:600;">
+                      Upcoming
+                    </span>
+                    <span v-if="row.isReschedule" class="badge" style="background:#dbeafe;color:#1e40af;margin-left:6px;">
+                      Moved
+                    </span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      @click="openRescheduleModal(row)"
+                    >
+                      Reschedule
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -546,6 +613,55 @@
         </div>
       </div>
 
+      <div
+        v-if="showRescheduleModal"
+        class="modal-overlay"
+        @click.self="closeRescheduleModal"
+      >
+        <div class="modal-content" role="dialog" aria-modal="true" @click.stop>
+          <h2>Reschedule a session</h2>
+          <p style="margin: 0 0 12px; color: #64748b; font-size: 0.92rem;">
+            Move this class off its usual date (e.g. too many absentees). Original slot is cleared; reminders use the new date and time.
+          </p>
+          <div class="form-group">
+            <label for="class-rsch-original">Original lesson date *</label>
+            <input id="class-rsch-original" v-model="rescheduleForm.originalDate" type="date" required />
+          </div>
+          <div class="form-group">
+            <label for="class-rsch-new">New date *</label>
+            <input id="class-rsch-new" v-model="rescheduleForm.newDate" type="date" required />
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="class-rsch-start">Start time *</label>
+              <input id="class-rsch-start" v-model="rescheduleForm.startTime" type="time" required />
+            </div>
+            <div class="form-group">
+              <label for="class-rsch-end">End time *</label>
+              <input id="class-rsch-end" v-model="rescheduleForm.endTime" type="time" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="class-rsch-remark">Remark (optional)</label>
+            <input
+              id="class-rsch-remark"
+              v-model="rescheduleForm.remark"
+              type="text"
+              placeholder="e.g. Too many absentees"
+            />
+          </div>
+          <p v-if="rescheduleError" class="error">{{ rescheduleError }}</p>
+          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
+            <button type="button" class="btn btn-secondary" :disabled="rescheduleSaving" @click="closeRescheduleModal">
+              Cancel
+            </button>
+            <button type="button" class="btn btn-primary" :disabled="rescheduleSaving" @click="saveReschedule">
+              {{ rescheduleSaving ? 'Saving…' : 'Save reschedule' }}
+            </button>
+          </div>
+        </div>
+      </div>
+
       <ParentMessageModal
         v-model="showClassParentMessageModal"
         :students="classParentMessageStudents"
@@ -569,6 +685,13 @@ import ClassStudentSearch from '../components/ClassStudentSearch.vue'
 import ParentMessageModal from '../components/ParentMessageModal.vue'
 import { useAdminData } from '../composables/useAdminData'
 import {
+  collectBreakYmds,
+  weekdayLongFromYmd,
+  addDaysYmd,
+  compareYmd,
+  isValidYmd
+} from '../utils/scheduleBreaks'
+import {
   ATTENDANCE_STATUSES,
   ATTENDANCE_STATUS_OPTIONS,
   isPresentLike,
@@ -587,6 +710,7 @@ import {
 } from '../constants/studentStatus'
 import {
   isMissedLesson,
+  isRescheduledLesson,
   resolveLessonTimeRangeLabel,
   resolveLessonClockTimes
 } from '../constants/lessons'
@@ -690,6 +814,207 @@ export default {
 
     const formatLessonRecordTiming = (lesson) =>
       resolveLessonTimeRangeLabel(lesson, classData.value)
+
+    const showRescheduleModal = ref(false)
+    const rescheduleSaving = ref(false)
+    const rescheduleError = ref('')
+    const rescheduleForm = ref({
+      originalDate: '',
+      newDate: '',
+      startTime: '',
+      endTime: '',
+      remark: 'Too many absentees'
+    })
+    const scheduleBreaks = ref([])
+    const scheduleReschedules = ref([])
+    const upcomingLoading = ref(false)
+
+    const toTimeInputValue = (hhmm) => {
+      const raw = String(hhmm || '').trim()
+      const m = /^(\d{1,2}):(\d{2})/.exec(raw)
+      if (!m) return ''
+      return `${String(m[1]).padStart(2, '0')}:${m[2]}`
+    }
+
+    const pad2 = (n) => String(n).padStart(2, '0')
+    const toYmdLocal = (d) =>
+      `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
+
+    /** Inclusive range: start of this month → end of next month. */
+    const upcomingWindow = computed(() => {
+      const now = new Date()
+      const start = new Date(now.getFullYear(), now.getMonth(), 1)
+      const end = new Date(now.getFullYear(), now.getMonth() + 2, 0)
+      return { startYmd: toYmdLocal(start), endYmd: toYmdLocal(end), todayYmd: toYmdLocal(now) }
+    })
+
+    const recordedLessonDates = computed(() => {
+      const set = new Set()
+      for (const lesson of lessons.value || []) {
+        const ymd = String(lesson.lesson_date || lesson.lessonDate || '').slice(0, 10)
+        if (isValidYmd(ymd)) set.add(ymd)
+      }
+      return set
+    })
+
+    const upcomingLessons = computed(() => {
+      const cls = classData.value
+      if (!cls) return []
+      const classId = cls.id || route.params.id
+      const dayName = String(cls.day_of_week || cls.dayOfWeek || '').trim()
+      const teacherName = cls.teacherName || '—'
+      const startTime = String(cls.start_time || cls.startTime || '').trim()
+      const endTime = String(cls.end_time || cls.endTime || '').trim()
+      const usualTime =
+        startTime && endTime ? `${startTime}–${endTime}` : startTime || endTime || ''
+      const { startYmd, endYmd, todayYmd } = upcomingWindow.value
+      const breakSet = collectBreakYmds(scheduleBreaks.value)
+      const recorded = recordedLessonDates.value
+      const classReschedules = (scheduleReschedules.value || []).filter(
+        (r) => String(r.classId || r.class_id || '') === String(classId)
+      )
+      const awayDates = new Set(
+        classReschedules.map((r) =>
+          String(r.originalDate || r.original_date || '').slice(0, 10)
+        )
+      )
+
+      const rows = []
+      const seen = new Set()
+
+      if (dayName) {
+        let cur = startYmd
+        while (compareYmd(cur, endYmd) <= 0) {
+          if (
+            compareYmd(cur, todayYmd) >= 0 &&
+            !cur.startsWith('2026') &&
+            weekdayLongFromYmd(cur) === dayName &&
+            !breakSet.has(cur) &&
+            !awayDates.has(cur) &&
+            !recorded.has(cur)
+          ) {
+            rows.push({
+              key: `sched-${cur}`,
+              date: cur,
+              teacherName,
+              remark: '',
+              timeLabel: usualTime,
+              startTime,
+              endTime,
+              isReschedule: false
+            })
+            seen.add(cur)
+          }
+          cur = addDaysYmd(cur, 1)
+        }
+      }
+
+      for (const r of classReschedules) {
+        const newDate = String(r.newDate || r.new_date || '').slice(0, 10)
+        if (!isValidYmd(newDate)) continue
+        if (compareYmd(newDate, startYmd) < 0 || compareYmd(newDate, endYmd) > 0) continue
+        if (compareYmd(newDate, todayYmd) < 0) continue
+        if (newDate.startsWith('2026')) continue
+        if (recorded.has(newDate) || seen.has(newDate)) continue
+        const st = String(r.startTime || r.start_time || startTime).trim()
+        const en = String(r.endTime || r.end_time || endTime).trim()
+        rows.push({
+          key: `rsch-${r.id || newDate}`,
+          date: newDate,
+          teacherName,
+          remark: r.remark || '',
+          timeLabel: st && en ? `${st}–${en}` : usualTime,
+          startTime: st,
+          endTime: en,
+          isReschedule: true,
+          originalDate: String(r.originalDate || r.original_date || '').slice(0, 10)
+        })
+        seen.add(newDate)
+      }
+
+      rows.sort((a, b) => compareYmd(a.date, b.date))
+      return rows
+    })
+
+    const loadScheduleSettings = async () => {
+      upcomingLoading.value = true
+      try {
+        const data = await api.get('/api/schedule/breaks')
+        scheduleBreaks.value = data.breaks || []
+        scheduleReschedules.value = data.reschedules || []
+      } catch (e) {
+        console.warn('Failed to load schedule settings:', e)
+      } finally {
+        upcomingLoading.value = false
+      }
+    }
+
+    const openRescheduleModal = (upcomingRow = null) => {
+      const cls = classData.value || {}
+      const today = new Date().toISOString().slice(0, 10)
+      // Use the upcoming row's shown date (including already-moved slots).
+      const original = upcomingRow?.date || today
+      rescheduleForm.value = {
+        originalDate: original,
+        newDate: '',
+        startTime:
+          toTimeInputValue(upcomingRow?.startTime || cls.start_time || cls.startTime) ||
+          '16:00',
+        endTime:
+          toTimeInputValue(upcomingRow?.endTime || cls.end_time || cls.endTime) ||
+          '18:00',
+        remark: 'Too many absentees'
+      }
+      rescheduleError.value = ''
+      showRescheduleModal.value = true
+    }
+
+    const closeRescheduleModal = () => {
+      if (rescheduleSaving.value) return
+      showRescheduleModal.value = false
+      rescheduleError.value = ''
+    }
+
+    const saveReschedule = async () => {
+      const cls = classData.value
+      if (!cls?.id) return
+      const f = rescheduleForm.value
+      if (!f.originalDate) {
+        rescheduleError.value = 'Choose the original lesson date.'
+        return
+      }
+      if (!f.newDate) {
+        rescheduleError.value = 'Choose the new date.'
+        return
+      }
+      if (!f.startTime || !f.endTime) {
+        rescheduleError.value = 'Enter start and end time.'
+        return
+      }
+      rescheduleSaving.value = true
+      rescheduleError.value = ''
+      try {
+        await api.post('/api/schedule/reschedule', {
+          classId: cls.id,
+          originalDate: f.originalDate,
+          newDate: f.newDate,
+          startTime: f.startTime,
+          endTime: f.endTime,
+          remark: f.remark || 'Too many absentees'
+        })
+        showRescheduleModal.value = false
+        await Promise.all([
+          reloadLessons(),
+          refreshLessons(),
+          refreshAttendance(),
+          loadScheduleSettings()
+        ])
+      } catch (e) {
+        rescheduleError.value = e.message || 'Failed to reschedule'
+      } finally {
+        rescheduleSaving.value = false
+      }
+    }
 
     const copyLink = () => {
       navigator.clipboard.writeText(lessonSubmissionUrl.value)
@@ -1293,13 +1618,16 @@ export default {
     onMounted(async () => {
       await Promise.all([
         loadAdminData({ needs: ['students'] }),
-        loadClassData()
+        loadClassData(),
+        loadScheduleSettings()
       ])
     })
 
     return {
       loading,
       lessonsLoading,
+      upcomingLoading,
+      upcomingLessons,
       classData,
       students,
       lessons,
@@ -1315,11 +1643,19 @@ export default {
       normalizeStatus,
       formatLessonRecordTiming,
       copyLink,
+      showRescheduleModal,
+      rescheduleForm,
+      rescheduleError,
+      rescheduleSaving,
+      openRescheduleModal,
+      closeRescheduleModal,
+      saveReschedule,
       viewLesson,
       deleteLessonRecord,
       deletingLessonId,
       showEditLessonModal,
       isMissedLesson,
+      isRescheduledLesson,
       editingIsMissed,
       editLessonForm,
       editLessonSaving,
@@ -1463,6 +1799,25 @@ export default {
   color: #94a3b8;
 }
 
+.upcoming-hint {
+  margin: -4px 0 12px;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+.upcoming-time {
+  display: block;
+  color: #64748b;
+  font-size: 0.85rem;
+  margin-top: 2px;
+}
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 520px) {
+  .form-row-2 { grid-template-columns: 1fr; }
+}
 .modal-overlay {
   position: fixed;
   top: 0;

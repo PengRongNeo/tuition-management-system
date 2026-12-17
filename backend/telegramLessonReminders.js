@@ -2,6 +2,12 @@
  * Telegram lesson reminders + /start linking (server-side only; uses TELEGRAM_BOT_TOKEN).
  */
 
+import {
+  loadScheduleSettings,
+  collectBreakYmds,
+  reschedulesOnDate
+} from './scheduleBreaks.js'
+
 export const REMINDER_TYPE = 'lesson_submission'
 export const TELEGRAM_LOG_COLLECTION = 'telegramReminderLogs'
 
@@ -288,53 +294,56 @@ export async function runTelegramLessonReminders ({ db, admin, log = () => {} })
     return teacherCache[id]
   }
 
+  const schedule = await loadScheduleSettings(db)
+  const breakYmds = collectBreakYmds(schedule.breaks)
+  if (breakYmds.has(lessonDate)) {
+    log(`[telegram reminders] today ${lessonDate} is a schedule break — skipping weekly class reminders`)
+  }
+
   let sent = 0
-  for (const doc of classesSnap.docs) {
-    const c = doc.data()
-    if (c.active === false) continue
 
-    const day = c.day_of_week || c.dayOfWeek
-    if (day !== weekdayToday) continue
-
-    const endM = parseTimeToMinutes(c.end_time || c.endTime)
-    if (endM == null) continue
-
-    const startMParsed = parseTimeToMinutes(c.start_time || c.startTime)
+  async function trySendReminder ({
+    classId,
+    classData,
+    startStr,
+    endStr,
+    endM,
+    startMParsed,
+    logSuffix = ''
+  }) {
     const rawWindowStart = endM - 30
     const windowStart =
       startMParsed != null ? Math.max(rawWindowStart, startMParsed) : rawWindowStart
-    if (nowMinutes < windowStart || nowMinutes >= endM) continue
+    if (nowMinutes < windowStart || nowMinutes >= endM) return
 
-    const classId = doc.id
-    const teacherId = c.main_teacher_id || c.mainTeacherId || ''
+    const teacherId = classData.main_teacher_id || classData.mainTeacherId || ''
     const teacher = await getTeacher(teacherId)
-    if (!teacher) continue
+    if (!teacher) return
 
     const chatId = teacher.telegramChatId || teacher.telegram_chat_id
-    if (!chatId) continue
+    if (!chatId) return
 
     if (await lessonExistsForClassDate(db, classId, lessonDate)) {
-      log(`[telegram reminders] skip (lesson exists): ${classId} ${lessonDate}`)
-      continue
+      log(`[telegram reminders] skip (lesson exists): ${classId} ${lessonDate}${logSuffix}`)
+      return
     }
 
     const logId = reminderLogDocId(classId, lessonDate)
     const logRef = db.collection(TELEGRAM_LOG_COLLECTION).doc(logId)
     const existing = await logRef.get()
-    if (existing.exists) continue
+    if (existing.exists) return
 
-    const className = c.name || 'Class'
+    const className = classData.name || 'Class'
     const teacherName = teacher.name || 'Teacher'
     const dateLabel = formatLessonDateLabel(lessonDate, tz)
-    const startStr = (c.start_time || c.startTime || '').toString().trim()
-    const endStr = (c.end_time || c.endTime || '').toString().trim()
     const link = `${baseUrl}/lesson/${encodeURIComponent(classId)}?date=${encodeURIComponent(lessonDate)}`
     log('[telegram reminders] link generated:', {
       classId,
       lessonDate,
       teacherId,
       chatId: String(chatId),
-      link
+      link,
+      logSuffix: logSuffix || undefined
     })
 
     const message =
@@ -353,8 +362,55 @@ export async function runTelegramLessonReminders ({ db, admin, log = () => {} })
         status: 'sent'
       })
       sent++
-      log(`[telegram reminders] sent: ${classId} ${lessonDate} → ${chatId}`)
+      log(`[telegram reminders] sent: ${classId} ${lessonDate} → ${chatId}${logSuffix}`)
     }
+  }
+
+  // Weekly scheduled classes — skipped entirely on global break dates.
+  if (!breakYmds.has(lessonDate)) {
+    for (const doc of classesSnap.docs) {
+      const c = doc.data()
+      if (c.active === false) continue
+
+      const day = c.day_of_week || c.dayOfWeek
+      if (day !== weekdayToday) continue
+
+      const endM = parseTimeToMinutes(c.end_time || c.endTime)
+      if (endM == null) continue
+      const startMParsed = parseTimeToMinutes(c.start_time || c.startTime)
+      const startStr = (c.start_time || c.startTime || '').toString().trim()
+      const endStr = (c.end_time || c.endTime || '').toString().trim()
+
+      await trySendReminder({
+        classId: doc.id,
+        classData: c,
+        startStr,
+        endStr,
+        endM,
+        startMParsed
+      })
+    }
+  }
+
+  // Rescheduled sessions that land on today (even if today is otherwise a break).
+  const todayReschedules = reschedulesOnDate(schedule.reschedules, lessonDate)
+  for (const r of todayReschedules) {
+    const doc = classesSnap.docs.find((d) => d.id === r.classId)
+    if (!doc) continue
+    const c = doc.data()
+    if (c.active === false) continue
+    const endM = parseTimeToMinutes(r.endTime)
+    if (endM == null) continue
+    const startMParsed = parseTimeToMinutes(r.startTime)
+    await trySendReminder({
+      classId: r.classId,
+      classData: c,
+      startStr: r.startTime,
+      endStr: r.endTime,
+      endM,
+      startMParsed,
+      logSuffix: ` (reschedule from ${r.originalDate})`
+    })
   }
 
   return { sent }

@@ -177,6 +177,11 @@
                 >Log</router-link>
                 <button
                   type="button"
+                  class="btn btn-secondary btn-sm"
+                  @click="openRescheduleModal(row)"
+                >Reschedule</button>
+                <button
+                  type="button"
                   class="btn btn-missed btn-sm"
                   @click="openMissedModal(row)"
                 >Missed</button>
@@ -1100,6 +1105,84 @@
         </div>
       </div>
     </div>
+
+    <div
+      v-if="showRescheduleModal"
+      class="modal-overlay missed-lesson-overlay"
+      @click.self="closeRescheduleModal"
+    >
+      <div
+        class="modal-content missed-lesson-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reschedule-modal-title"
+        @click.stop
+      >
+        <h2 id="reschedule-modal-title">Reschedule lesson</h2>
+        <div v-if="rescheduleModalRow" class="missed-lesson-form">
+          <div class="form-group">
+            <label>Class</label>
+            <input
+              type="text"
+              class="input-readonly"
+              :value="rescheduleModalRow.className"
+              readonly
+            />
+          </div>
+          <div class="form-group">
+            <label>Original date</label>
+            <input
+              type="text"
+              class="input-readonly"
+              :value="formatFullDate(rescheduleModalRow.sessionDate)"
+              readonly
+            />
+          </div>
+          <div class="form-group">
+            <label for="dash-rsch-date">New date *</label>
+            <input id="dash-rsch-date" v-model="rescheduleForm.newDate" type="date" required />
+          </div>
+          <div class="form-row-2">
+            <div class="form-group">
+              <label for="dash-rsch-start">Start time *</label>
+              <input id="dash-rsch-start" v-model="rescheduleForm.startTime" type="time" required />
+            </div>
+            <div class="form-group">
+              <label for="dash-rsch-end">End time *</label>
+              <input id="dash-rsch-end" v-model="rescheduleForm.endTime" type="time" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="dash-rsch-remark">Remark (optional)</label>
+            <input
+              id="dash-rsch-remark"
+              v-model="rescheduleForm.remark"
+              type="text"
+              placeholder="e.g. Too many absentees — makeup session"
+            />
+          </div>
+        </div>
+        <p v-if="rescheduleError" class="error missed-lesson-error">{{ rescheduleError }}</p>
+        <div class="missed-modal-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            :disabled="rescheduleSaving"
+            @click="closeRescheduleModal"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="rescheduleSaving"
+            @click="saveRescheduleLesson"
+          >
+            {{ rescheduleSaving ? 'Saving…' : 'Save reschedule' }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1127,6 +1210,7 @@ import { isStudentActive } from '../constants/studentStatus'
 import { formatSignedCurrency } from '../constants/billAdjustments'
 import { isMissedLesson, resolveLessonClockTimes } from '../constants/lessons'
 import { useAdminData } from '../composables/useAdminData'
+import { collectBreakYmds } from '../utils/scheduleBreaks'
 
 Chart.register(...registerables)
 
@@ -1212,7 +1296,7 @@ function isClassActive(classObj) {
   return true
 }
 
-function getScheduledDatesForClassInRange(classObj, range) {
+function getScheduledDatesForClassInRange(classObj, range, breakYmds = null) {
   const targetDay = DAY_NAME_TO_NUMBER[getClassDayOfWeek(classObj)]
   if (targetDay === undefined) return []
   const dates = []
@@ -1228,15 +1312,26 @@ function getScheduledDatesForClassInRange(classObj, range) {
   )
   while (d <= endNorm) {
     if (d.getDay() === targetDay) {
-      dates.push(new Date(d.getFullYear(), d.getMonth(), d.getDate()))
+      const session = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+      const key = `${session.getFullYear()}-${String(session.getMonth() + 1).padStart(2, '0')}-${String(session.getDate()).padStart(2, '0')}`
+      // Closed out year — never treat 2026 weekdays as scheduled sessions.
+      if (key.startsWith('2026')) {
+        d.setDate(d.getDate() + 1)
+        continue
+      }
+      if (breakYmds && breakYmds.has(key)) {
+        d.setDate(d.getDate() + 1)
+        continue
+      }
+      dates.push(session)
     }
     d.setDate(d.getDate() + 1)
   }
   return dates
 }
 
-function countScheduledOccurrencesInPeriod(classObj, range) {
-  return getScheduledDatesForClassInRange(classObj, range).length
+function countScheduledOccurrencesInPeriod(classObj, range, breakYmds = null) {
+  return getScheduledDatesForClassInRange(classObj, range, breakYmds).length
 }
 
 function dateKey(date) {
@@ -1390,6 +1485,18 @@ export default {
 
     const selectedTeacherId = ref('all')
     const dashboardPeriod = ref('weekly')
+    const scheduleBreaks = ref([])
+    const scheduleReschedules = ref([])
+    const breakYmds = computed(() => collectBreakYmds(scheduleBreaks.value))
+    const rescheduleAwayKeys = computed(() => {
+      const set = new Set()
+      for (const r of scheduleReschedules.value || []) {
+        const cid = r.classId || r.class_id
+        const od = String(r.originalDate || r.original_date || '').slice(0, 10)
+        if (cid && od) set.add(`${cid}|${od}`)
+      }
+      return set
+    })
 
     const getClassTeacherId = (cls) =>
       cls?.teacherId ||
@@ -1772,6 +1879,7 @@ export default {
 
     const weekTimetableSessions = computed(() => {
       const start = getStartOfWeek(new Date())
+      const breaks = breakYmds.value
       const list = []
       for (const cls of filteredClassesForDashboard.value) {
         if (!isClassActive(cls)) continue
@@ -1786,9 +1894,14 @@ export default {
           start.getMonth(),
           start.getDate() + di
         )
+        const dKey = dateKey(sessionDate)
+        // 2026 was wiped / closed out — do not surface as scheduled classes.
+        if (dKey.startsWith('2026')) continue
+        if (breaks.has(dKey)) continue
+        if (rescheduleAwayKeys.value.has(`${cls.id}|${dKey}`)) continue
         const rev = sessionRevenueForClassDate(cls, sessionDate)
         list.push({
-          _key: `${cls.id}-${dateKey(sessionDate)}`,
+          _key: `${cls.id}-${dKey}`,
           classId: cls.id,
           className: cls.name || '—',
           class: cls,
@@ -1802,6 +1915,39 @@ export default {
           studentCount: getDashboardStudentCount(cls),
           revenue: rev.amount,
           revenueIsActual: rev.isActual
+        })
+      }
+      // Include rescheduled sessions that fall in this week.
+      const weekEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6)
+      for (const r of scheduleReschedules.value) {
+        const cls = filteredClassesForDashboard.value.find((c) => c.id === r.classId)
+        if (!cls || !isClassActive(cls)) continue
+        const [yy, mm, dd] = String(r.newDate || '').split('-').map((n) => parseInt(n, 10))
+        if (!yy || !mm || !dd) continue
+        const sessionDate = new Date(yy, mm - 1, dd)
+        if (sessionDate < start || sessionDate > weekEnd) continue
+        if (dateKey(sessionDate).startsWith('2026')) continue
+        const startM = timeToMinutesFromClock(r.startTime)
+        const endM = timeToMinutesFromClock(r.endTime)
+        if (startM == null || endM == null) continue
+        const di = (sessionDate.getDay() + 6) % 7 // Mon=0
+        const rev = sessionRevenueForClassDate(cls, sessionDate)
+        list.push({
+          _key: `rsch-${r.id || `${r.classId}-${r.newDate}`}`,
+          classId: cls.id,
+          className: cls.name || '—',
+          class: cls,
+          dayIndex: di,
+          dayKey: WEEK_ORDER_MON_FIRST[di],
+          sessionDate,
+          startMin: startM,
+          endMin: endM,
+          timeLabel: formatTimeRange(r.startTime, r.endTime),
+          teacherName: getClassTeacherName(cls),
+          studentCount: getDashboardStudentCount(cls),
+          revenue: rev.amount,
+          revenueIsActual: rev.isActual,
+          isReschedule: true
         })
       }
       return list
@@ -1931,17 +2077,19 @@ export default {
         if (DAY_NAME_TO_NUMBER[getClassDayOfWeek(cls)] === undefined) {
           continue
         }
-        for (const dt of getScheduledDatesForClassInRange(cls, range)) {
+        for (const dt of getScheduledDatesForClassInRange(cls, range, breakYmds.value)) {
+          const dk = dateKey(dt)
+          if (rescheduleAwayKeys.value.has(`${cls.id}|${dk}`)) continue
           const st = getClockStart(cls)
           const en = getClockEnd(cls)
           const startM = timeToMinutesFromClock(st) ?? 0
           list.push({
-            _key: `${cls.id}|${dateKey(dt)}`,
+            _key: `${cls.id}|${dk}`,
             classId: cls.id,
             class: cls,
             className: cls.name || '—',
             date: dt,
-            dateKey: dateKey(dt),
+            dateKey: dk,
             teacherName: getClassTeacherName(cls),
             timeLabel: formatTimeRange(st, en),
             startMin: startM,
@@ -2109,10 +2257,12 @@ export default {
       const expectedSessions = []
       for (const cls of dashboardClasses.value) {
         if (!isClassActive(cls)) continue
-        for (const d of getScheduledDatesForClassInRange(cls, range)) {
+        for (const d of getScheduledDatesForClassInRange(cls, range, breakYmds.value)) {
+          const dateStr = dateKey(d)
+          if (rescheduleAwayKeys.value.has(`${cls.id}|${dateStr}`)) continue
           const sess = {
             date: d,
-            dateStr: dateKey(d),
+            dateStr,
             classId: cls.id,
             className: cls.name || '—',
             teacherName: getClassTeacherName(cls) || '—',
@@ -2419,7 +2569,9 @@ export default {
       let sum = 0
       for (const cls of dashboardClasses.value) {
         if (!isClassActive(cls)) continue
-        const occ = countScheduledOccurrencesInPeriod(cls, range)
+        const occ = getScheduledDatesForClassInRange(cls, range, breakYmds.value).filter(
+          (d) => !rescheduleAwayKeys.value.has(`${cls.id}|${dateKey(d)}`)
+        ).length
         if (occ === 0) continue
         sum += occ * getMaxRevenueForClassSession(cls)
       }
@@ -2437,7 +2589,9 @@ export default {
       const rows = []
       for (const cls of dashboardClasses.value) {
         if (!isClassActive(cls)) continue
-        const dates = getScheduledDatesForClassInRange(cls, range)
+        const dates = getScheduledDatesForClassInRange(cls, range, breakYmds.value).filter(
+          (d) => !rescheduleAwayKeys.value.has(`${cls.id}|${dateKey(d)}`)
+        )
         if (dates.length === 0) continue
         const rate = getClassRatePerHour(cls)
         const dur = getClassDefaultDuration(cls)
@@ -2543,6 +2697,77 @@ export default {
       missedRemark.value = ''
       missedError.value = ''
     }
+
+    const showRescheduleModal = ref(false)
+    const rescheduleModalRow = ref(null)
+    const rescheduleForm = ref({
+      newDate: '',
+      startTime: '',
+      endTime: '',
+      remark: ''
+    })
+    const rescheduleError = ref('')
+    const rescheduleSaving = ref(false)
+
+    const toTimeInputValue = (hhmm) => {
+      const raw = String(hhmm || '').trim()
+      const m = /^(\d{1,2}):(\d{2})/.exec(raw)
+      if (!m) return ''
+      return `${String(m[1]).padStart(2, '0')}:${m[2]}`
+    }
+
+    const openRescheduleModal = (row) => {
+      const cls = row?.class
+      rescheduleModalRow.value = row
+      rescheduleForm.value = {
+        newDate: '',
+        startTime: toTimeInputValue(cls?.start_time || cls?.startTime || row?.timeLabel?.split('-')?.[0]) || '16:00',
+        endTime: toTimeInputValue(cls?.end_time || cls?.endTime || row?.timeLabel?.split('-')?.[1]) || '18:00',
+        remark: 'Too many absentees'
+      }
+      rescheduleError.value = ''
+      showRescheduleModal.value = true
+    }
+    const closeRescheduleModal = () => {
+      if (rescheduleSaving.value) return
+      showRescheduleModal.value = false
+      rescheduleModalRow.value = null
+      rescheduleError.value = ''
+    }
+    const saveRescheduleLesson = async () => {
+      const row = rescheduleModalRow.value
+      if (!row?.classId) return
+      const f = rescheduleForm.value
+      if (!f.newDate) {
+        rescheduleError.value = 'Choose the new date.'
+        return
+      }
+      if (!f.startTime || !f.endTime) {
+        rescheduleError.value = 'Enter start and end time.'
+        return
+      }
+      rescheduleError.value = ''
+      rescheduleSaving.value = true
+      try {
+        await api.post('/api/schedule/reschedule', {
+          classId: row.classId,
+          originalDate: toDateString(row.sessionDate),
+          newDate: f.newDate,
+          startTime: f.startTime,
+          endTime: f.endTime,
+          remark: f.remark || 'Too many absentees'
+        })
+        rescheduleSaving.value = false
+        closeRescheduleModal()
+        await refreshLessonsAttendancePeriods(dashboardMonthKeys)
+        await loadDashboardExtras()
+      } catch (e) {
+        rescheduleError.value = e.message || 'Failed to reschedule'
+      } finally {
+        rescheduleSaving.value = false
+      }
+    }
+
     const sessionDateToParam = (d) => toDateString(d)
 
     const periodTitleLabel = computed(() =>
@@ -2664,6 +2889,13 @@ export default {
         recentLessons.value = data.recentLessons ?? []
       } catch (err) {
         console.error('Error loading dashboard extras:', err)
+      }
+      try {
+        const schedule = await api.get('/api/schedule/breaks')
+        scheduleBreaks.value = schedule.breaks || []
+        scheduleReschedules.value = schedule.reschedules || []
+      } catch (err) {
+        console.warn('Error loading schedule breaks:', err)
       } finally {
         await nextTick()
         renderCurrentChart()
@@ -3067,6 +3299,14 @@ export default {
       missedError,
       missedSaving,
       openMissedModal,
+      showRescheduleModal,
+      rescheduleModalRow,
+      rescheduleForm,
+      rescheduleError,
+      rescheduleSaving,
+      openRescheduleModal,
+      closeRescheduleModal,
+      saveRescheduleLesson,
       closeMissedModal,
       saveMissedLesson,
       sessionDateToParam
@@ -3643,6 +3883,14 @@ export default {
 }
 .missed-lesson-error { margin: 0.5rem 0 0; font-size: 0.875rem; }
 .missed-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 1rem; }
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+@media (max-width: 520px) {
+  .form-row-2 { grid-template-columns: 1fr; }
+}
 .input-readonly {
   width: 100%;
   padding: 8px 10px;

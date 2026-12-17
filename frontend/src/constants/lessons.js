@@ -5,9 +5,18 @@
 export function isMissedLesson (lesson) {
   if (!lesson) return false
   const t = (lesson.lesson_type || lesson.lessonType || '').toString().toLowerCase()
-  if (t === 'missed') return true
+  if (t === 'missed' || t === 'rescheduled') return true
   const s = (lesson.status || '').toString().toLowerCase()
-  return s === 'missed'
+  return s === 'missed' || s === 'rescheduled'
+}
+
+/** True when the original slot was moved (shows reschedule target in UI). */
+export function isRescheduledLesson (lesson) {
+  if (!lesson) return false
+  const t = (lesson.lesson_type || lesson.lessonType || '').toString().toLowerCase()
+  if (t === 'rescheduled') return true
+  const s = (lesson.status || '').toString().toLowerCase()
+  return s === 'rescheduled'
 }
 
 /** Default "HH:MM-HH:MM" timing string from a class master schedule (Submit Lesson, etc.). */

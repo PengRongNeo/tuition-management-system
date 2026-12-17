@@ -92,9 +92,10 @@ export function formatClassTiming(cls) {
 
 /**
  * Next calendar occurrence of the class weekday from `fromDate` (inclusive today).
+ * Skips YMD strings in `skipYmds` (e.g. schedule breaks / missed dates).
  * @returns {Date|null}
  */
-export function getNextLessonDate(dayOfWeek, fromDate = new Date()) {
+export function getNextLessonDate(dayOfWeek, fromDate = new Date(), skipYmds = null) {
   const dayName = String(dayOfWeek || '').trim()
   const target = DAY_INDEX[dayName]
   if (target == null || Number.isNaN(target)) return null
@@ -103,7 +104,13 @@ export function getNextLessonDate(dayOfWeek, fromDate = new Date()) {
   base.setHours(0, 0, 0, 0)
   const delta = (target - base.getDay() + 7) % 7
   base.setDate(base.getDate() + delta)
-  return base
+  const pad = (n) => String(n).padStart(2, '0')
+  for (let i = 0; i < 60; i++) {
+    const ymd = `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}`
+    if (!skipYmds || !skipYmds.has(ymd)) return base
+    base.setDate(base.getDate() + 7)
+  }
+  return null
 }
 
 export function formatNextLessonDate(dayOfWeek, fromDate = new Date()) {

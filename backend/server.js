@@ -27,6 +27,20 @@ import {
 import {
   getDateYmdInTZ
 } from './telegramLessonReminders.js'
+import {
+  SCHEDULE_SETTINGS_COLLECTION,
+  SCHEDULE_SETTINGS_DOC,
+  loadScheduleSettings,
+  normalizeBreakEntry,
+  normalizeRescheduleEntry,
+  listAffectedSessions,
+  findRescheduleForOriginal,
+  collectBreakYmds
+} from './scheduleBreaks.js'
+import {
+  STUDENT_RESULTS_COLLECTION,
+  normalizeResultPayload
+} from './studentResults.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -1167,6 +1181,282 @@ app.delete('/api/classes/:id', requireAuth, async (req, res) => {
   }
 })
 
+// --- Admin: schedule breaks (holidays / no-class dates) ---
+app.get('/api/schedule/breaks', requireAuth, async (req, res) => {
+  try {
+    const settings = await loadScheduleSettings(db)
+    const fromYmd = String(req.query?.from || '').slice(0, 10)
+    const toYmd = String(req.query?.to || '').slice(0, 10)
+    let affected = []
+    if (settings.breaks.length) {
+      const classesSnap = await db.collection('classes').get()
+      const classes = classesSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      affected = listAffectedSessions(
+        classes,
+        settings.breaks,
+        fromYmd || undefined,
+        toYmd || undefined
+      )
+
+      // Mark sessions already recorded as missed/rescheduled in lessons.
+      const handledKeys = new Set()
+      const classIds = [...new Set(affected.map((s) => s.classId))]
+      for (const classId of classIds) {
+        try {
+          const snap = await db
+            .collection('lessons')
+            .where('class_id', '==', classId)
+            .get()
+          for (const d of snap.docs) {
+            const data = d.data() || {}
+            const ymd = String(data.lesson_date || data.lessonDate || '').slice(0, 10)
+            const type = String(data.lesson_type || data.lessonType || '').toLowerCase()
+            const status = String(data.status || '').toLowerCase()
+            if (
+              type === 'missed' ||
+              type === 'rescheduled' ||
+              status === 'missed' ||
+              status === 'rescheduled'
+            ) {
+              handledKeys.add(`${classId}|${ymd}|${type === 'rescheduled' || status === 'rescheduled' ? 'rescheduled' : 'missed'}`)
+            }
+          }
+        } catch (_) {
+          /* ignore per-class lookup failures */
+        }
+      }
+
+      affected = affected.map((s) => {
+        const existing = findRescheduleForOriginal(
+          settings.reschedules,
+          s.classId,
+          s.originalDate
+        )
+        const missed = handledKeys.has(`${s.classId}|${s.originalDate}|missed`)
+        const rescheduledLesson = handledKeys.has(
+          `${s.classId}|${s.originalDate}|rescheduled`
+        )
+        return {
+          ...s,
+          reschedule: existing || null,
+          missed,
+          handled: Boolean(existing || missed || rescheduledLesson)
+        }
+      })
+    }
+    res.json({
+      breaks: settings.breaks,
+      reschedules: settings.reschedules,
+      affectedSessions: affected,
+      breakDates: [...collectBreakYmds(settings.breaks)].sort()
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.put('/api/schedule/breaks', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {}
+    const incoming = Array.isArray(body.breaks) ? body.breaks : null
+    if (!incoming) {
+      return res.status(400).json({ error: 'breaks array is required' })
+    }
+    const breaks = []
+    for (const raw of incoming) {
+      const n = normalizeBreakEntry(raw)
+      if (n.error) return res.status(400).json({ error: n.error })
+      breaks.push(n)
+    }
+    const current = await loadScheduleSettings(db)
+    await db
+      .collection(SCHEDULE_SETTINGS_COLLECTION)
+      .doc(SCHEDULE_SETTINGS_DOC)
+      .set(
+        {
+          breaks,
+          reschedules: current.reschedules,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      )
+    const settings = await loadScheduleSettings(db)
+    res.json({ ok: true, breaks: settings.breaks, reschedules: settings.reschedules })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.post('/api/schedule/reschedule', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {}
+    const normalized = normalizeRescheduleEntry(body)
+    if (normalized.error) {
+      return res.status(400).json({ error: normalized.error })
+    }
+
+    const classDoc = await db.collection('classes').doc(normalized.classId).get()
+    if (!classDoc.exists) return res.status(404).json({ error: 'Class not found' })
+    const cd = classDoc.data() || {}
+    const className = cd.name || ''
+
+    const settings = await loadScheduleSettings(db)
+    const withoutDup = settings.reschedules.filter(
+      (r) =>
+        !(
+          r.classId === normalized.classId &&
+          r.originalDate === normalized.originalDate
+        )
+    )
+    const entry = {
+      ...normalized,
+      createdAt: new Date().toISOString()
+    }
+    withoutDup.push(entry)
+
+    // Record original slot as rescheduled (no charge) so history + reminder guards stay consistent.
+    const remark =
+      normalized.remark ||
+      `Rescheduled to ${normalized.newDate} ${normalized.startTime}-${normalized.endTime}`
+    const existingLesson = await db
+      .collection('lessons')
+      .where('class_id', '==', normalized.classId)
+      .where('lesson_date', '==', normalized.originalDate)
+      .limit(1)
+      .get()
+
+    let lessonId = existingLesson.empty ? null : existingLesson.docs[0].id
+    if (!lessonId) {
+      const classDefaultDuration = Number(cd.default_duration_hours) > 0
+        ? Number(cd.default_duration_hours)
+        : 2
+      const classRatePerHour = resolveHourlyRate(cd)
+      const rateFields = rateSnapshotFields(classRatePerHour)
+      const mkFields = monthKeyFields(normalized.originalDate)
+      const teacherId = String(cd.main_teacher_id || cd.mainTeacherId || '')
+      const timingOrig =
+        cd.start_time && cd.end_time
+          ? `${String(cd.start_time).trim()}-${String(cd.end_time).trim()}`
+          : ''
+      const enrSnap = await db
+        .collection('enrolments')
+        .where('class_id', '==', normalized.classId)
+        .get()
+      const studentIds = enrSnap.docs
+        .map((d) => d.data().student_id)
+        .filter(Boolean)
+
+      const lessonRef = await db.collection('lessons').add({
+        class_id: normalized.classId,
+        classId: normalized.classId,
+        class_name: className,
+        className,
+        teacher_id: teacherId,
+        teacherId,
+        lesson_date: normalized.originalDate,
+        lessonDate: normalized.originalDate,
+        ...mkFields,
+        ...rateFields,
+        ...(timingOrig
+          ? { lesson_timing: timingOrig, lessonTiming: timingOrig }
+          : {}),
+        start_time: cd.start_time || '',
+        startTime: cd.start_time || cd.startTime || '',
+        end_time: cd.end_time || '',
+        endTime: cd.end_time || cd.endTime || '',
+        lesson_type: 'rescheduled',
+        lessonType: 'rescheduled',
+        status: 'rescheduled',
+        remark,
+        remarks: remark,
+        rescheduled_to_date: normalized.newDate,
+        rescheduledToDate: normalized.newDate,
+        rescheduled_to_start: normalized.startTime,
+        rescheduledToStart: normalized.startTime,
+        rescheduled_to_end: normalized.endTime,
+        rescheduledToEnd: normalized.endTime,
+        description: '',
+        homework: '',
+        duration_hours: classDefaultDuration,
+        durationHours: classDefaultDuration,
+        created_at: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: admin.firestore.FieldValue.serverTimestamp()
+      })
+      lessonId = lessonRef.id
+
+      if (studentIds.length) {
+        const batch = db.batch()
+        for (const studentId of studentIds) {
+          const ref = db.collection('attendance').doc()
+          batch.set(ref, {
+            lesson_id: lessonId,
+            lessonId,
+            class_id: normalized.classId,
+            classId: normalized.classId,
+            student_id: studentId,
+            studentId,
+            lesson_date: normalized.originalDate,
+            lessonDate: normalized.originalDate,
+            ...mkFields,
+            ...rateFields,
+            status: 'Missed',
+            remark: 'Rescheduled',
+            duration_hours: classDefaultDuration,
+            durationHours: classDefaultDuration,
+            fee_charged: 0,
+            feeCharged: 0,
+            is_makeup: false,
+            isMakeup: false,
+            created_at: admin.firestore.FieldValue.serverTimestamp(),
+            createdAt: admin.firestore.FieldValue.serverTimestamp()
+          })
+        }
+        await batch.commit()
+      }
+    }
+
+    await db
+      .collection(SCHEDULE_SETTINGS_COLLECTION)
+      .doc(SCHEDULE_SETTINGS_DOC)
+      .set(
+        {
+          breaks: settings.breaks,
+          reschedules: withoutDup,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      )
+
+    res.json({ ok: true, reschedule: entry, lessonId })
+  } catch (e) {
+    console.error('[POST /api/schedule/reschedule] failed:', e)
+    res.status(500).json({ error: e.message || 'Failed to reschedule' })
+  }
+})
+
+app.delete('/api/schedule/reschedule/:id', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim()
+    if (!id) return res.status(400).json({ error: 'id required' })
+    const settings = await loadScheduleSettings(db)
+    const next = settings.reschedules.filter((r) => r.id !== id)
+    await db
+      .collection(SCHEDULE_SETTINGS_COLLECTION)
+      .doc(SCHEDULE_SETTINGS_DOC)
+      .set(
+        {
+          breaks: settings.breaks,
+          reschedules: next,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      )
+    res.json({ ok: true, reschedules: next })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
 // --- Admin: lesson announcement automation (second Telegram bot) ---
 app.get('/api/automation/settings', requireAuth, async (req, res) => {
   try {
@@ -1645,6 +1935,134 @@ app.delete('/api/students/:id', requireAuth, async (req, res) => {
     const attSnap = await db.collection('attendance').where('student_id', '==', studentId).get()
     for (const a of attSnap.docs) await a.ref.delete()
     await db.collection('students').doc(studentId).delete()
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+// --- Student academic results (yearly % scores) ---
+app.get('/api/student-results', requireAuth, async (req, res) => {
+  try {
+    const year = Number(req.query?.year)
+    const studentId = String(req.query?.student_id || req.query?.studentId || '').trim()
+    let q = db.collection(STUDENT_RESULTS_COLLECTION)
+    if (Number.isInteger(year) && year >= 2000 && year <= 2100) {
+      q = q.where('year', '==', year)
+    }
+    if (studentId) q = q.where('student_id', '==', studentId)
+    const snap = await q.get()
+    const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    list.sort((a, b) => {
+      const an = String(a.student_name || a.studentName || '')
+      const bn = String(b.student_name || b.studentName || '')
+      if (an !== bn) return an.localeCompare(bn)
+      return String(a.subject || '').localeCompare(String(b.subject || ''))
+    })
+    res.json(list)
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.put('/api/student-results', requireAuth, async (req, res) => {
+  try {
+    const normalized = normalizeResultPayload(req.body || {})
+    if (normalized.error) return res.status(400).json({ error: normalized.error })
+
+    let studentName = String(req.body?.studentName || req.body?.student_name || '').trim()
+    if (!studentName) {
+      try {
+        const s = await db.collection('students').doc(normalized.studentId).get()
+        if (s.exists) studentName = s.data()?.name || ''
+      } catch (_) {
+        /* ignore */
+      }
+    }
+
+    const payload = {
+      student_id: normalized.studentId,
+      studentId: normalized.studentId,
+      student_name: studentName,
+      studentName,
+      year: normalized.year,
+      subject: normalized.subject,
+      level: normalized.level,
+      level_at_year: normalized.level,
+      levelAtYear: normalized.level,
+      scheme: normalized.scheme,
+      scores: normalized.scores,
+      class_id: normalized.classId || '',
+      classId: normalized.classId || '',
+      updated_at: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp()
+    }
+
+    await db
+      .collection(STUDENT_RESULTS_COLLECTION)
+      .doc(normalized.id)
+      .set(payload, { merge: true })
+
+    const saved = await db.collection(STUDENT_RESULTS_COLLECTION).doc(normalized.id).get()
+    res.json({ ok: true, id: normalized.id, ...(saved.data() || payload) })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.put('/api/student-results/bulk', requireAuth, async (req, res) => {
+  try {
+    const rows = Array.isArray(req.body?.results)
+      ? req.body.results
+      : Array.isArray(req.body)
+        ? req.body
+        : null
+    if (!rows) return res.status(400).json({ error: 'results array is required' })
+
+    const batch = db.batch()
+    const ids = []
+    for (const raw of rows) {
+      const normalized = normalizeResultPayload(raw)
+      if (normalized.error) {
+        return res.status(400).json({ error: normalized.error })
+      }
+      const studentName = String(raw.studentName || raw.student_name || '').trim()
+      const ref = db.collection(STUDENT_RESULTS_COLLECTION).doc(normalized.id)
+      batch.set(
+        ref,
+        {
+          student_id: normalized.studentId,
+          studentId: normalized.studentId,
+          student_name: studentName,
+          studentName,
+          year: normalized.year,
+          subject: normalized.subject,
+          level: normalized.level,
+          level_at_year: normalized.level,
+          levelAtYear: normalized.level,
+          scheme: normalized.scheme,
+          scores: normalized.scores,
+          class_id: normalized.classId || '',
+          classId: normalized.classId || '',
+          updated_at: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        },
+        { merge: true }
+      )
+      ids.push(normalized.id)
+    }
+    await batch.commit()
+    res.json({ ok: true, saved: ids.length, ids })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+app.delete('/api/student-results/:id', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim()
+    if (!id) return res.status(400).json({ error: 'id required' })
+    await db.collection(STUDENT_RESULTS_COLLECTION).doc(id).delete()
     res.json({ ok: true })
   } catch (e) {
     res.status(500).json({ error: e.message })

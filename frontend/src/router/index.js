@@ -53,6 +53,18 @@ const routes = [
     name: 'PastData',
     component: () => import('../views/PastDataView.vue'),
     meta: { requiresAuth: true }
+  },
+  {
+    path: '/breaks',
+    name: 'Breaks',
+    component: () => import('../views/BreaksView.vue'),
+    meta: { requiresAuth: true }
+  },
+  {
+    path: '/results',
+    name: 'Results',
+    component: () => import('../views/ResultsView.vue'),
+    meta: { requiresAuth: true }
   }
 ]
 
@@ -68,7 +80,9 @@ const ROUTE_ADMIN_NEEDS = {
   Class: ['students'],
   Teachers: ['teachers'],
   Students: ['students', 'classes', 'pendingStudents'],
-  PastData: ['students', 'classes', 'teachers']
+  PastData: ['students', 'classes', 'teachers'],
+  Breaks: ['classes'],
+  Results: ['students', 'classes']
 }
 
 router.beforeEach((to, from, next) => {

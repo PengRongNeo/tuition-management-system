@@ -342,7 +342,13 @@ async function fetchMissedDatesForClass (db, classId) {
       const status = String(data.status || '').toLowerCase()
       const ymd = String(data.lesson_date || data.lessonDate || '').slice(0, 10)
       if (!ymd) continue
-      if (type === 'missed' || status === 'missed' || status === 'cancelled') {
+      if (
+        type === 'missed' ||
+        type === 'rescheduled' ||
+        status === 'missed' ||
+        status === 'cancelled' ||
+        status === 'rescheduled'
+      ) {
         skipped.add(ymd)
       }
     }
@@ -363,7 +369,15 @@ async function fetchLatestCompletedLesson (db, classId, beforeYmd) {
       const data = d.data() || {}
       const type = String(data.lesson_type || data.lessonType || '').toLowerCase()
       const status = String(data.status || '').toLowerCase()
-      if (type === 'missed' || status === 'missed' || status === 'cancelled') continue
+      if (
+        type === 'missed' ||
+        type === 'rescheduled' ||
+        status === 'missed' ||
+        status === 'cancelled' ||
+        status === 'rescheduled'
+      ) {
+        continue
+      }
       const ymd = String(data.lesson_date || data.lessonDate || '').slice(0, 10)
       if (!ymd || (beforeYmd && ymd >= beforeYmd)) continue
       rows.push({ id: d.id, ...data, _ymd: ymd })
@@ -391,7 +405,15 @@ async function lessonCompletedOnDate (db, classId, ymd) {
       const data = d.data() || {}
       const type = String(data.lesson_type || data.lessonType || '').toLowerCase()
       const status = String(data.status || '').toLowerCase()
-      if (type === 'missed' || status === 'missed' || status === 'cancelled') continue
+      if (
+        type === 'missed' ||
+        type === 'rescheduled' ||
+        status === 'missed' ||
+        status === 'cancelled' ||
+        status === 'rescheduled'
+      ) {
+        continue
+      }
       return true
     }
     return false
@@ -586,6 +608,16 @@ export async function sendPreLessonAnnouncement ({
     return { skipped: true, reason: 'cancelled_or_missed', logId }
   }
 
+  try {
+    const { loadScheduleSettings, collectBreakYmds } = await import('./scheduleBreaks.js')
+    const schedule = await loadScheduleSettings(db)
+    if (!force && collectBreakYmds(schedule.breaks).has(lessonDate)) {
+      return { skipped: true, reason: 'schedule_break', logId }
+    }
+  } catch (_) {
+    /* ignore break lookup failures */
+  }
+
   if (!force && (await lessonCompletedOnDate(db, classId, lessonDate))) {
     return { skipped: true, reason: 'lesson_already_completed', logId }
   }
@@ -698,7 +730,13 @@ export async function sendPostLessonAnnouncement ({
   try {
     const type = String(lessonData?.lesson_type || lessonData?.lessonType || '').toLowerCase()
     const status = String(lessonData?.status || '').toLowerCase()
-    if (type === 'missed' || status === 'missed' || status === 'cancelled') {
+    if (
+      type === 'missed' ||
+      type === 'rescheduled' ||
+      status === 'missed' ||
+      status === 'cancelled' ||
+      status === 'rescheduled'
+    ) {
       return { skipped: true, reason: 'missed_lesson' }
     }
 
@@ -722,6 +760,13 @@ export async function sendPostLessonAnnouncement ({
     const missed = classId
       ? await fetchMissedDatesForClass(db, classId)
       : new Set()
+    try {
+      const { loadScheduleSettings, collectBreakYmds } = await import('./scheduleBreaks.js')
+      const schedule = await loadScheduleSettings(db)
+      for (const ymd of collectBreakYmds(schedule.breaks)) missed.add(ymd)
+    } catch (_) {
+      /* ignore */
+    }
     const dayOfWeek = classData?.day_of_week || classData?.dayOfWeek || ''
     const nextFrom = addDaysYmd(lessonDate, 1) || lessonDate
     const nextLessonDate = nextScheduleDateYmd(dayOfWeek, nextFrom, missed)
@@ -876,6 +921,20 @@ export async function runPreLessonAnnouncementTick ({
   const todayYmd = getDateYmdInTZ(now, tz)
   const targetYmd = addDaysYmd(todayYmd, settings.preLessonDaysBefore)
   const targetWeekday = weekdayLongFromYmd(targetYmd)
+
+  let breakYmds = new Set()
+  try {
+    const { loadScheduleSettings, collectBreakYmds } = await import('./scheduleBreaks.js')
+    const schedule = await loadScheduleSettings(db)
+    breakYmds = collectBreakYmds(schedule.breaks)
+  } catch (e) {
+    console.warn('[lesson announcements] schedule breaks load failed:', e?.message || e)
+  }
+
+  if (breakYmds.has(targetYmd)) {
+    log(`[lesson announcements] target ${targetYmd} is a schedule break — skipping pre-lesson sends`)
+    return { sent: 0, skipped: 0, errors: 0, targetYmd, dryRun, onBreak: true }
+  }
 
   const classesSnap = await db.collection('classes').get()
   let sent = 0

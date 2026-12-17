@@ -68,8 +68,10 @@ export default {
     const navLinks = [
       { to: '/dashboard', label: 'Dashboard' },
       { to: '/classes', label: 'Classes' },
+      { to: '/breaks', label: 'Breaks' },
       { to: '/teachers', label: 'Teachers' },
       { to: '/students', label: 'Students & Fees' },
+      { to: '/results', label: 'Results' },
       { to: '/past-data', label: 'View Past Data' }
     ]
 
