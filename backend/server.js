@@ -665,6 +665,7 @@ app.post('/api/public/lesson-submit', async (req, res) => {
     let className = ''
     let classDefaultDuration = 2
     let classRatePerHour = 0
+    let classIsAdhoc = false
     try {
       const classDoc = await db.collection('classes').doc(classId).get()
       if (classDoc.exists) {
@@ -673,8 +674,45 @@ app.post('/api/public/lesson-submit', async (req, res) => {
         const dur = Number(cd.default_duration_hours)
         if (Number.isFinite(dur) && dur > 0) classDefaultDuration = dur
         classRatePerHour = resolveHourlyRate(cd)
+        classIsAdhoc = isAdhocClassData(cd)
       }
     } catch (_) { /* non-fatal */ }
+
+    // Makeup/adhoc already creates the lesson on schedule — do not double-book.
+    if (classIsAdhoc) {
+      const existing = await db
+        .collection('lessons')
+        .where('class_id', '==', classId)
+        .where('lesson_date', '==', String(lessonDate).slice(0, 10))
+        .limit(1)
+        .get()
+      if (!existing.empty) {
+        return res.status(409).json({
+          error: 'This makeup lesson is already recorded. Edit attendance from the class page instead of submitting again.',
+          id: existing.docs[0].id
+        })
+      }
+    }
+
+    // Per-enrolment rates for adhoc/makeup classes (mixed levels).
+    const enrolmentRateByStudent = {}
+    if (classIsAdhoc) {
+      try {
+        const enrSnap = await db
+          .collection('enrolments')
+          .where('class_id', '==', classId)
+          .get()
+        for (const d of enrSnap.docs) {
+          const ed = d.data() || {}
+          const sid = ed.student_id || ed.studentId
+          if (!sid) continue
+          const r = Number(ed.rate_per_hour ?? ed.ratePerHour)
+          if (Number.isFinite(r) && r >= 0) enrolmentRateByStudent[sid] = r
+        }
+      } catch (_) {
+        /* fall back to class rate */
+      }
+    }
 
     const rateFields = rateSnapshotFields(classRatePerHour)
     const mkFields = monthKeyFields(lessonDate)
@@ -709,6 +747,11 @@ app.post('/api/public/lesson-submit', async (req, res) => {
       const rawDur = Number(att.durationHours ?? att.duration_hours)
       const duration = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : classDefaultDuration
       const isMakeup = Boolean(att.isMakeup ?? att.is_makeup)
+      const studentRate =
+        enrolmentRateByStudent[studentId] != null
+          ? enrolmentRateByStudent[studentId]
+          : classRatePerHour
+      const studentRateFields = rateSnapshotFields(studentRate)
       const ref = db.collection('attendance').doc()
       batch.set(ref, {
         lesson_id: lessonRef.id,
@@ -720,7 +763,7 @@ app.post('/api/public/lesson-submit', async (req, res) => {
         lesson_date: lessonDate,
         lessonDate,
         ...mkFields,
-        ...rateFields,
+        ...studentRateFields,
         status: att.status,
         remark: att.remark || '',
         duration_hours: duration,
@@ -993,6 +1036,7 @@ app.get('/api/classes/:id', requireAuth, async (req, res) => {
       const ed = e.data()
       const sd = studentsById[ed.student_id] || {}
       const hasStudent = Boolean(studentsById[ed.student_id])
+      const rateOverride = Number(ed.rate_per_hour ?? ed.ratePerHour)
       students.push({
         id: e.id,
         student_id: ed.student_id,
@@ -1003,7 +1047,9 @@ app.get('/api/classes/:id', requireAuth, async (req, res) => {
         parent_name: sd.parent_name || '',
         student_status: sd.status,
         join_date: ed.join_date,
-        status: ed.status
+        status: ed.status,
+        rate_per_hour: Number.isFinite(rateOverride) && rateOverride >= 0 ? rateOverride : null,
+        ratePerHour: Number.isFinite(rateOverride) && rateOverride >= 0 ? rateOverride : null
       })
     }
     res.json({ id: doc.id, ...data, teacherName, students })
@@ -1011,6 +1057,24 @@ app.get('/api/classes/:id', requireAuth, async (req, res) => {
     res.status(500).json({ error: e.message })
   }
 })
+
+function resolveClassType (body) {
+  const raw = String(body?.class_type ?? body?.classType ?? 'regular')
+    .trim()
+    .toLowerCase()
+  if (raw === 'adhoc' || raw === 'makeup') return 'adhoc'
+  return 'regular'
+}
+
+function resolveSessionDate (body) {
+  const ymd = String(body?.session_date ?? body?.sessionDate ?? '').trim().slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd : ''
+}
+
+function isAdhocClassData (data) {
+  const t = String(data?.class_type || data?.classType || '').toLowerCase()
+  return t === 'adhoc' || t === 'makeup'
+}
 
 function resolveHourlyRate(body) {
   // Accept new (rate_per_hour) and legacy (rate_per_lesson / monthly_fee) inputs.
@@ -1102,18 +1166,27 @@ app.post('/api/classes', requireAuth, async (req, res) => {
     const defaultDuration = resolveDefaultDurationHours(req.body)
     const whatsappGroup = resolveWhatsappGroupFields(req.body)
     const automationOverrides = resolveAutomationOverrideFields(req.body)
+    const classType = resolveClassType(req.body)
+    const sessionDate = resolveSessionDate(req.body)
+    if (classType === 'adhoc' && !sessionDate) {
+      return res.status(400).json({ error: 'session_date is required for adhoc classes' })
+    }
     const ref = await db.collection('classes').add({
       name: name || '',
       subject: subject || '',
-      level: level || '',
+      level: level || (classType === 'adhoc' ? 'Mixed' : ''),
       stream: stream || '',
-      day_of_week: day_of_week || '',
+      day_of_week: classType === 'adhoc' ? '' : (day_of_week || ''),
       start_time: start_time || '',
       end_time: end_time || '',
       main_teacher_id: main_teacher_id || '',
       rate_per_hour: rateHour,
       default_duration_hours: defaultDuration,
       active: active !== false,
+      class_type: classType,
+      classType,
+      session_date: sessionDate,
+      sessionDate,
       ...whatsappGroup,
       ...automationOverrides,
       created_at: admin.firestore.FieldValue.serverTimestamp()
@@ -1124,6 +1197,188 @@ app.post('/api/classes', requireAuth, async (req, res) => {
   }
 })
 
+/** Create an adhoc/makeup class with enrolments and per-student rates in one request. */
+app.post('/api/classes/adhoc', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {}
+    const sessionDate = resolveSessionDate(body)
+    if (!sessionDate) {
+      return res.status(400).json({ error: 'session_date (makeup date) is required' })
+    }
+    const startTime = String(body.start_time ?? body.startTime ?? '').trim()
+    const endTime = String(body.end_time ?? body.endTime ?? '').trim()
+    if (!startTime || !endTime) {
+      return res.status(400).json({ error: 'start_time and end_time are required' })
+    }
+    if (startTime >= endTime) {
+      return res.status(400).json({ error: 'end_time must be after start_time' })
+    }
+    const teacherId = String(body.main_teacher_id ?? body.mainTeacherId ?? '').trim()
+    if (!teacherId) {
+      return res.status(400).json({ error: 'main_teacher_id is required' })
+    }
+    const studentsIn = Array.isArray(body.students) ? body.students : []
+    if (!studentsIn.length) {
+      return res.status(400).json({ error: 'At least one student is required' })
+    }
+
+    const studentPayloads = []
+    for (const row of studentsIn) {
+      const studentId = String(row.student_id || row.studentId || row.id || '').trim()
+      if (!studentId) continue
+      const rate = Number(row.rate_per_hour ?? row.ratePerHour)
+      if (!Number.isFinite(rate) || rate < 0) {
+        return res.status(400).json({
+          error: `rate_per_hour required for student ${studentId}`
+        })
+      }
+      studentPayloads.push({ studentId, rate })
+    }
+    if (!studentPayloads.length) {
+      return res.status(400).json({ error: 'At least one student is required' })
+    }
+
+    const names = []
+    for (const sp of studentPayloads) {
+      try {
+        const s = await db.collection('students').doc(sp.studentId).get()
+        if (s.exists) names.push(s.data()?.name || 'Student')
+        else names.push('Student')
+      } catch (_) {
+        names.push('Student')
+      }
+    }
+
+    let name = String(body.name || '').trim()
+    if (!name) {
+      if (names.length === 1) name = `Makeup lesson for ${names[0]}`
+      else if (names.length === 2) {
+        name = `Makeup lesson for ${names[0]} & ${names[1]}`
+      } else {
+        name = `Makeup lesson for ${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`
+      }
+    }
+
+    const rates = studentPayloads.map((s) => s.rate)
+    const classRate = Math.max(...rates)
+    const defaultDuration = resolveDefaultDurationHours(body)
+    const subject = String(body.subject || 'Makeup').trim() || 'Makeup'
+    const timing = `${startTime}-${endTime}`
+
+    // Lightweight class shell so schedule/enrolment APIs work; does not repeat weekly.
+    const classRef = await db.collection('classes').add({
+      name,
+      subject,
+      level: 'Mixed',
+      stream: '',
+      day_of_week: '',
+      start_time: startTime,
+      end_time: endTime,
+      main_teacher_id: teacherId,
+      rate_per_hour: classRate,
+      default_duration_hours: defaultDuration,
+      active: body.active !== false,
+      class_type: 'adhoc',
+      classType: 'adhoc',
+      session_date: sessionDate,
+      sessionDate,
+      whatsapp_group_name: '',
+      whatsapp_group_invite_link: '',
+      automation_overrides: {
+        preLessonEnabled: false,
+        postLessonEnabled: false
+      },
+      created_at: admin.firestore.FieldValue.serverTimestamp()
+    })
+
+    const enrolmentIds = []
+    for (const sp of studentPayloads) {
+      const enrRef = await db.collection('enrolments').add({
+        student_id: sp.studentId,
+        studentId: sp.studentId,
+        class_id: classRef.id,
+        classId: classRef.id,
+        join_date: admin.firestore.FieldValue.serverTimestamp(),
+        status: 'active',
+        rate_per_hour: sp.rate,
+        ratePerHour: sp.rate
+      })
+      enrolmentIds.push(enrRef.id)
+    }
+
+    // One-off lesson record: schedule presence + chargeable attendance (fees/revenue).
+    const mkFields = monthKeyFields(sessionDate)
+    const classRateFields = rateSnapshotFields(classRate)
+    const lessonRef = await db.collection('lessons').add({
+      class_id: classRef.id,
+      classId: classRef.id,
+      class_name: name,
+      className: name,
+      teacher_id: teacherId,
+      teacherId,
+      lesson_date: sessionDate,
+      lessonDate: sessionDate,
+      ...mkFields,
+      ...classRateFields,
+      lesson_timing: timing,
+      lessonTiming: timing,
+      start_time: startTime,
+      startTime,
+      end_time: endTime,
+      endTime,
+      lesson_type: 'adhoc',
+      lessonType: 'adhoc',
+      description: '',
+      homework: '',
+      materials_link: '',
+      materialsLink: '',
+      duration_hours: defaultDuration,
+      durationHours: defaultDuration,
+      created_at: admin.firestore.FieldValue.serverTimestamp(),
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    })
+
+    const attBatch = db.batch()
+    for (const sp of studentPayloads) {
+      const studentRateFields = rateSnapshotFields(sp.rate)
+      const ref = db.collection('attendance').doc()
+      attBatch.set(ref, {
+        lesson_id: lessonRef.id,
+        lessonId: lessonRef.id,
+        class_id: classRef.id,
+        classId: classRef.id,
+        student_id: sp.studentId,
+        studentId: sp.studentId,
+        lesson_date: sessionDate,
+        lessonDate: sessionDate,
+        ...mkFields,
+        ...studentRateFields,
+        status: ATTENDANCE_PRESENT,
+        remark: 'Makeup / adhoc lesson',
+        duration_hours: defaultDuration,
+        durationHours: defaultDuration,
+        is_makeup: true,
+        isMakeup: true,
+        created_at: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: admin.firestore.FieldValue.serverTimestamp()
+      })
+    }
+    await attBatch.commit()
+
+    res.json({
+      id: classRef.id,
+      lessonId: lessonRef.id,
+      name,
+      session_date: sessionDate,
+      enrolmentIds,
+      studentCount: studentPayloads.length
+    })
+  } catch (e) {
+    console.error('[POST /api/classes/adhoc] failed:', e)
+    res.status(500).json({ error: e.message || 'Failed to create makeup lesson' })
+  }
+})
+
 app.put('/api/classes/:id', requireAuth, async (req, res) => {
   try {
     const { name, subject, level, stream, day_of_week, start_time, end_time, main_teacher_id, active } = req.body || {}
@@ -1131,18 +1386,27 @@ app.put('/api/classes/:id', requireAuth, async (req, res) => {
     const defaultDuration = resolveDefaultDurationHours(req.body)
     const whatsappGroup = resolveWhatsappGroupFields(req.body)
     const automationOverrides = resolveAutomationOverrideFields(req.body)
+    const classType = resolveClassType(req.body)
+    const sessionDate = resolveSessionDate(req.body)
+    if (classType === 'adhoc' && !sessionDate) {
+      return res.status(400).json({ error: 'session_date is required for adhoc classes' })
+    }
     const update = {
       name: name ?? '',
       subject: subject ?? '',
       level: level ?? '',
       stream: stream ?? '',
-      day_of_week: day_of_week ?? '',
+      day_of_week: classType === 'adhoc' ? '' : (day_of_week ?? ''),
       start_time: start_time ?? '',
       end_time: end_time ?? '',
       main_teacher_id: main_teacher_id ?? '',
       rate_per_hour: rateHour,
       default_duration_hours: defaultDuration,
       active: active !== false,
+      class_type: classType,
+      classType,
+      session_date: sessionDate,
+      sessionDate,
       ...whatsappGroup
     }
     if (Object.keys(automationOverrides).length) {
@@ -2088,6 +2352,14 @@ app.post('/api/enrolments', requireAuth, async (req, res) => {
   try {
     const { student_id, class_id } = req.body || {}
     if (!student_id || !class_id) return res.status(400).json({ error: 'student_id and class_id required' })
+    const rateRaw = req.body?.rate_per_hour ?? req.body?.ratePerHour
+    const rateNum = rateRaw === undefined || rateRaw === null || rateRaw === ''
+      ? null
+      : Number(rateRaw)
+    const rateFields =
+      rateNum != null && Number.isFinite(rateNum) && rateNum >= 0
+        ? { rate_per_hour: rateNum, ratePerHour: rateNum }
+        : {}
     const dup = await db
       .collection('enrolments')
       .where('student_id', '==', student_id)
@@ -2098,11 +2370,15 @@ app.post('/api/enrolments', requireAuth, async (req, res) => {
       const d = dup.docs[0]
       const prev = d.data() || {}
       if (prev.status === 'active') {
+        if (Object.keys(rateFields).length) {
+          await d.ref.update(rateFields)
+        }
         return res.json({ id: d.id, alreadyEnrolled: true })
       }
       await d.ref.update({
         status: 'active',
-        join_date: admin.firestore.FieldValue.serverTimestamp()
+        join_date: admin.firestore.FieldValue.serverTimestamp(),
+        ...rateFields
       })
       return res.json({ id: d.id, reactivated: true })
     }
@@ -2112,7 +2388,8 @@ app.post('/api/enrolments', requireAuth, async (req, res) => {
       class_id,
       classId: class_id,
       join_date: admin.firestore.FieldValue.serverTimestamp(),
-      status: 'active'
+      status: 'active',
+      ...rateFields
     })
     res.json({ id: ref.id })
   } catch (e) {
@@ -2122,8 +2399,23 @@ app.post('/api/enrolments', requireAuth, async (req, res) => {
 
 app.put('/api/enrolments/:id', requireAuth, async (req, res) => {
   try {
-    const { status } = req.body || {}
-    await db.collection('enrolments').doc(req.params.id).update({ status: status || 'inactive' })
+    const body = req.body || {}
+    const update = {}
+    if (body.status !== undefined) {
+      update.status = body.status || 'inactive'
+    }
+    if (body.rate_per_hour !== undefined || body.ratePerHour !== undefined) {
+      const rate = Number(body.rate_per_hour ?? body.ratePerHour)
+      if (!Number.isFinite(rate) || rate < 0) {
+        return res.status(400).json({ error: 'rate_per_hour must be a non-negative number' })
+      }
+      update.rate_per_hour = rate
+      update.ratePerHour = rate
+    }
+    if (!Object.keys(update).length) {
+      return res.status(400).json({ error: 'No enrolment fields to update' })
+    }
+    await db.collection('enrolments').doc(req.params.id).update(update)
     res.json({ ok: true })
   } catch (e) {
     res.status(500).json({ error: e.message })
@@ -2393,13 +2685,15 @@ app.put('/api/lessons/:id', requireAuth, async (req, res) => {
           lessonData.lesson_date ??
           lessonData.lessonDate ??
           ''
-        const snapRate =
-          Number(
-            lessonData.rate_per_hour ??
-              lessonData.ratePerHour ??
-              update.rate_per_hour ??
-              classRatePerHour
-          ) || 0
+        const rowRate = Number(row.rate_per_hour ?? row.ratePerHour)
+        const snapRate = Number.isFinite(rowRate) && rowRate >= 0
+          ? rowRate
+          : (Number(
+              lessonData.rate_per_hour ??
+                lessonData.ratePerHour ??
+                update.rate_per_hour ??
+                classRatePerHour
+            ) || 0)
         const newRef = db.collection('attendance').doc()
         batch.set(newRef, {
           lesson_id: lessonId,

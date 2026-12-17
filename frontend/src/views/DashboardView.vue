@@ -1211,6 +1211,7 @@ import { formatSignedCurrency } from '../constants/billAdjustments'
 import { isMissedLesson, resolveLessonClockTimes } from '../constants/lessons'
 import { useAdminData } from '../composables/useAdminData'
 import { collectBreakYmds } from '../utils/scheduleBreaks'
+import { isAdhocClass, getClassSessionDate } from '../constants/adhocClass'
 
 Chart.register(...registerables)
 
@@ -1866,7 +1867,7 @@ export default {
         for (const att of dashboardAttendance.value) {
           if ((att.lesson_id || att.lessonId) !== lesson.id) continue
           if (!isChargeableAttendance(att.status)) continue
-          const rate = getClassRatePerHour(cls)
+          const rate = getEffectiveRatePerHour(att, lesson, cls)
           const dur = getAttendanceDuration(att, lesson, cls)
           sum += rate * dur
         }
@@ -1883,6 +1884,7 @@ export default {
       const list = []
       for (const cls of filteredClassesForDashboard.value) {
         if (!isClassActive(cls)) continue
+        if (isAdhocClass(cls)) continue
         const dn = getClassDayOfWeek(cls)
         const di = WEEK_ORDER_MON_FIRST.indexOf(dn)
         if (di < 0) continue
@@ -1917,8 +1919,42 @@ export default {
           revenueIsActual: rev.isActual
         })
       }
-      // Include rescheduled sessions that fall in this week.
       const weekEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6)
+      // Adhoc / makeup classes for this week (session_date based).
+      for (const cls of filteredClassesForDashboard.value) {
+        if (!isClassActive(cls) || !isAdhocClass(cls)) continue
+        const ymd = getClassSessionDate(cls)
+        if (!ymd || ymd.startsWith('2026')) continue
+        const [yy, mm, dd] = ymd.split('-').map((n) => parseInt(n, 10))
+        if (!yy || !mm || !dd) continue
+        const sessionDate = new Date(yy, mm - 1, dd)
+        if (sessionDate < start || sessionDate > weekEnd) continue
+        const dKey = dateKey(sessionDate)
+        if (breaks.has(dKey)) continue
+        const startM = timeToMinutesFromClock(getClockStart(cls))
+        const endM = timeToMinutesFromClock(getClockEnd(cls))
+        if (startM == null || endM == null) continue
+        const di = (sessionDate.getDay() + 6) % 7
+        const rev = sessionRevenueForClassDate(cls, sessionDate)
+        list.push({
+          _key: `adhoc-${cls.id}-${dKey}`,
+          classId: cls.id,
+          className: cls.name || '—',
+          class: cls,
+          dayIndex: di,
+          dayKey: WEEK_ORDER_MON_FIRST[di],
+          sessionDate,
+          startMin: startM,
+          endMin: endM,
+          timeLabel: formatTimeRange(getClockStart(cls), getClockEnd(cls)),
+          teacherName: getClassTeacherName(cls),
+          studentCount: getDashboardStudentCount(cls),
+          revenue: rev.amount,
+          revenueIsActual: rev.isActual,
+          isAdhoc: true
+        })
+      }
+      // Include rescheduled sessions that fall in this week.
       for (const r of scheduleReschedules.value) {
         const cls = filteredClassesForDashboard.value.find((c) => c.id === r.classId)
         if (!cls || !isClassActive(cls)) continue

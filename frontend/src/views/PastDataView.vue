@@ -415,7 +415,7 @@
                 </button>
               </div>
               <p class="past-lesson-field-hint past-lesson-attend-hint">
-                Fees preview uses the same rules as elsewhere (chargeable status × duration × class hourly rate).
+                Fees preview uses chargeable status × duration × the student’s hourly rate (from attendance, or class rate if none).
               </p>
 
               <div
@@ -976,10 +976,14 @@ export default {
       const cls = resolvedClassForEdit.value
       const lesson = draftLessonForFee.value
       if (!cls || !lesson) return 0
+      // Keep snapped per-student rate so mixed-level / makeup fees match the
+      // lesson totals (do not fall back to the class/lesson max rate).
       const att = {
         status: row.status,
         durationHours: row.durationHours,
-        duration_hours: row.durationHours
+        duration_hours: row.durationHours,
+        rate_per_hour: row.ratePerHour,
+        ratePerHour: row.ratePerHour
       }
       return calculateAttendanceFee(att, lesson, cls)
     }
@@ -1091,6 +1095,10 @@ export default {
             norm && allowedAttendanceStatuses.has(norm)
               ? norm
               : ATTENDANCE_STATUSES.PRESENT
+          const snappedRate = Number(att.rate_per_hour ?? att.ratePerHour)
+          const ratePerHour = Number.isFinite(snappedRate) && snappedRate >= 0
+            ? snappedRate
+            : null
           return {
             key: `att-${att.id || 'row'}-${studentId || 'unknown'}`,
             attendanceId: att.id || null,
@@ -1102,6 +1110,7 @@ export default {
             }),
             status,
             durationHours,
+            ratePerHour,
             isMakeup: Boolean(att.is_makeup ?? att.isMakeup),
             isNew: false,
             shouldDelete: false,
@@ -1217,6 +1226,10 @@ export default {
         remark: editForm.remark || '',
         attendance: editForm.attendanceRows.map((row) => {
           const nameForApi = pastResolvedAttendanceNameForSave(row)
+          const rate =
+            row.ratePerHour != null && Number.isFinite(Number(row.ratePerHour))
+              ? Number(row.ratePerHour)
+              : undefined
           return {
             id: row.attendanceId || undefined,
             student_id: row.studentId,
@@ -1226,6 +1239,9 @@ export default {
             duration_hours: Number(row.durationHours),
             is_makeup: Boolean(row.isMakeup),
             remark: row.remark || '',
+            ...(rate !== undefined
+              ? { rate_per_hour: rate, ratePerHour: rate }
+              : {}),
             _remove: Boolean(row.shouldDelete)
           }
         })
@@ -1314,6 +1330,9 @@ export default {
       if (!student?.id || isStudentAlreadyAdded(student.id)) return
       const cls = resolvedClassForEdit.value
       const classDefault = getClassDefaultDuration(cls || {})
+      const classRate = Number(
+        cls?.rate_per_hour ?? cls?.ratePerHour ?? 0
+      )
       const metaParts = [student.level, student.school].filter(Boolean)
       makeupRowCounter.value += 1
       editForm.attendanceRows.push({
@@ -1323,6 +1342,7 @@ export default {
         studentName: student.name || student.displayName || '',
         status: ATTENDANCE_STATUSES.PRESENT,
         durationHours: classDefault,
+        ratePerHour: Number.isFinite(classRate) && classRate >= 0 ? classRate : null,
         isMakeup: true,
         isNew: true,
         shouldDelete: false,

@@ -914,6 +914,7 @@ import {
 import {
   DURATION_OPTIONS,
   getClassRatePerHour,
+  getEffectiveRatePerHour,
   getClassDefaultDuration,
   getAttendanceDuration,
   formatDurationLabel
@@ -1331,7 +1332,7 @@ export default {
         if (!lesson) continue
         const classId = lesson.class_id || lesson.classId
         const cls = classId ? classMap[classId] : null
-        const ratePerHour = getClassRatePerHour(cls)
+        const ratePerHour = getEffectiveRatePerHour(att, lesson, cls)
         const durationHours = getAttendanceDuration(att, lesson, cls)
         const missed =
           isMissedLesson(lesson) ||
@@ -1641,7 +1642,7 @@ export default {
           lesson.class_id || lesson.classId || att.class_id || att.classId
         const classObj = classId ? classById[classId] : null
 
-        const ratePerHour = getClassRatePerHour(classObj)
+        const ratePerHour = getEffectiveRatePerHour(att, lesson, classObj)
         const durationHours = getAttendanceDuration(att, lesson, classObj)
         const missed =
           isMissedLesson(lesson) ||

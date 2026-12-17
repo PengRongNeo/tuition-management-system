@@ -12,11 +12,23 @@
         <div class="card">
           <h1>{{ classData.name }}</h1>
           <p><strong>Subject:</strong> {{ classData.subject }} - {{ classData.level }}</p>
-          <p><strong>Schedule:</strong> {{ formatSchedule(classData) }}</p>
+          <p v-if="isAdhoc">
+            <strong>Type:</strong>
+            <span class="badge" style="background:#e0e7ff;color:#3730a3;font-weight:600;">Makeup lesson (one-off)</span>
+          </p>
+          <p v-if="isAdhoc"><strong>Lesson date:</strong> {{ formatSessionDateLabel }}</p>
+          <p v-if="!isAdhoc"><strong>Schedule:</strong> {{ formatSchedule(classData) }}</p>
+          <p v-else><strong>Time:</strong> {{ formatSchedule(classData) }}</p>
           <p><strong>Teacher:</strong> {{ classData.teacherName }}</p>
-          <p><strong>Rate Per Hour:</strong> ${{ classData.rate_per_hour ?? classData.ratePerHour ?? classData.rate_per_lesson ?? classData.monthly_fee ?? 0 }} / hour</p>
+          <p v-if="!isAdhoc">
+            <strong>Rate Per Hour:</strong>
+            ${{ classData.rate_per_hour ?? classData.ratePerHour ?? classData.rate_per_lesson ?? classData.monthly_fee ?? 0 }} / hour
+          </p>
+          <p v-else class="adhoc-rate-note">
+            One-off lesson — fees were recorded on create. Per-student rates below.
+          </p>
           <p><strong>Default Lesson Duration:</strong> {{ classData.default_duration_hours ?? classData.defaultDurationHours ?? 2 }}h</p>
-          <p>
+          <p v-if="!isAdhoc">
             <strong>Status:</strong>
             <span :class="classData.active ? 'badge badge-success' : 'badge badge-danger'">
               {{ classData.active ? 'Active' : 'Inactive' }}
@@ -57,6 +69,7 @@
                     <th>Student Name</th>
                     <th>Level</th>
                     <th>School</th>
+                    <th v-if="isAdhoc">Rate / hour</th>
                     <th>Status</th>
                     <th>Actions</th>
                   </tr>
@@ -69,6 +82,19 @@
                     <td>{{ row.name }}</td>
                     <td>{{ row.level || '—' }}</td>
                     <td>{{ row.school || '—' }}</td>
+                    <td v-if="isAdhoc">
+                      <label class="inline-rate">
+                        $<input
+                          type="number"
+                          min="0"
+                          step="1"
+                          class="inline-rate-input"
+                          :value="row.ratePerHour"
+                          :disabled="rateSavingId === row.enrolmentId"
+                          @change="onEnrolmentRateChange(row, $event.target.value)"
+                        />
+                      </label>
+                    </td>
                     <td>
                       <span
                         :class="getStudentStatusClass({ status: row.student_status, active: row.student_active })"
@@ -714,6 +740,12 @@ import {
   resolveLessonTimeRangeLabel,
   resolveLessonClockTimes
 } from '../constants/lessons'
+import {
+  isAdhocClass,
+  getClassSessionDate,
+  getDefaultRateForStudentLevel,
+  getEnrolmentRatePerHour
+} from '../constants/adhocClass'
 import { resolveAttendanceStudentName } from '../utils/attendanceDisplay'
 
 export default {
@@ -756,11 +788,48 @@ export default {
       return `${window.location.origin}/lesson/${route.params.id}`
     })
 
-    const formatSchedule = (classData) => {
-      if (classData.day_of_week && classData.start_time && classData.end_time) {
-        return `${classData.day_of_week} ${classData.start_time}-${classData.end_time}`
+    const isAdhoc = computed(() => isAdhocClass(classData.value))
+    const formatSessionDateLabel = computed(() => {
+      const ymd = getClassSessionDate(classData.value)
+      if (!ymd) return '—'
+      const [y, m, d] = ymd.split('-').map((n) => parseInt(n, 10))
+      if (!y || !m || !d) return ymd
+      return new Date(y, m - 1, d).toLocaleDateString('en-SG', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      })
+    })
+    const rateSavingId = ref('')
+
+    const formatSchedule = (data) => {
+      if (!data) return 'Not set'
+      if (isAdhocClass(data)) {
+        const ymd = getClassSessionDate(data)
+        const st = data.start_time || data.startTime || ''
+        const en = data.end_time || data.endTime || ''
+        if (ymd && st && en) return `${ymd} ${st}-${en}`
+        if (ymd) return ymd
+      }
+      if (data.day_of_week && data.start_time && data.end_time) {
+        return `${data.day_of_week} ${data.start_time}-${data.end_time}`
       }
       return 'Not set'
+    }
+
+    const onEnrolmentRateChange = async (row, raw) => {
+      const rate = Number(raw)
+      if (!row?.enrolmentId || !Number.isFinite(rate) || rate < 0) return
+      rateSavingId.value = row.enrolmentId
+      try {
+        await api.put(`/api/enrolments/${row.enrolmentId}`, { rate_per_hour: rate })
+        row.ratePerHour = rate
+      } catch (e) {
+        window.alert(e.message || 'Failed to update rate')
+      } finally {
+        rateSavingId.value = ''
+      }
     }
 
     const formatDate = (timestamp) => {
@@ -881,6 +950,32 @@ export default {
 
       const rows = []
       const seen = new Set()
+
+      // Adhoc / makeup: single session_date
+      if (isAdhocClass(cls)) {
+        const ymd = getClassSessionDate(cls)
+        if (
+          ymd &&
+          !ymd.startsWith('2026') &&
+          compareYmd(ymd, todayYmd) >= 0 &&
+          compareYmd(ymd, startYmd) >= 0 &&
+          compareYmd(ymd, endYmd) <= 0 &&
+          !breakSet.has(ymd) &&
+          !recorded.has(ymd)
+        ) {
+          rows.push({
+            key: `adhoc-${ymd}`,
+            date: ymd,
+            teacherName,
+            remark: '',
+            timeLabel: usualTime,
+            startTime,
+            endTime,
+            isReschedule: false
+          })
+        }
+        return rows
+      }
 
       if (dayName) {
         let cur = startYmd
@@ -1043,7 +1138,11 @@ export default {
       try {
         const classId = route.params.id
         for (const s of stagedAddStudents.value) {
-          await api.post('/api/enrolments', { student_id: s.id, class_id: classId })
+          const payload = { student_id: s.id, class_id: classId }
+          if (isAdhoc.value) {
+            payload.rate_per_hour = getDefaultRateForStudentLevel(s.level)
+          }
+          await api.post('/api/enrolments', payload)
         }
         closeAddStudentsModal()
         await Promise.all([
@@ -1595,7 +1694,11 @@ export default {
             student_status: s.student_status,
             student_active: s.student_active,
             join_date: s.join_date,
-            status: s.status
+            status: s.status,
+            ratePerHour: getEnrolmentRatePerHour(
+              s,
+              getDefaultRateForStudentLevel(s.level)
+            )
           }))
           const nameMap = {}
           for (const row of stu) {
@@ -1633,6 +1736,10 @@ export default {
       lessons,
       selectedLesson,
       lessonSubmissionUrl,
+      isAdhoc,
+      formatSessionDateLabel,
+      rateSavingId,
+      onEnrolmentRateChange,
       formatSchedule,
       formatDate,
       getPresentCount,
@@ -1704,6 +1811,21 @@ export default {
 </script>
 
 <style scoped>
+.adhoc-rate-note {
+  color: #64748b;
+  font-size: 0.95rem;
+}
+.inline-rate {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.inline-rate-input {
+  width: 68px;
+  padding: 4px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
 .class-students-header {
   display: flex;
   align-items: center;

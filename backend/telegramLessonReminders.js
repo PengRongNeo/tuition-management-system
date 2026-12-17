@@ -367,10 +367,13 @@ export async function runTelegramLessonReminders ({ db, admin, log = () => {} })
   }
 
   // Weekly scheduled classes — skipped entirely on global break dates.
+  // Adhoc/makeup classes are date-based (session_date) and handled below.
   if (!breakYmds.has(lessonDate)) {
     for (const doc of classesSnap.docs) {
       const c = doc.data()
       if (c.active === false) continue
+      const classType = String(c.class_type || c.classType || '').toLowerCase()
+      if (classType === 'adhoc' || classType === 'makeup') continue
 
       const day = c.day_of_week || c.dayOfWeek
       if (day !== weekdayToday) continue
@@ -390,6 +393,33 @@ export async function runTelegramLessonReminders ({ db, admin, log = () => {} })
         startMParsed
       })
     }
+  }
+
+  // Adhoc / makeup classes scheduled for today.
+  for (const doc of classesSnap.docs) {
+    const c = doc.data()
+    if (c.active === false) continue
+    const classType = String(c.class_type || c.classType || '').toLowerCase()
+    if (classType !== 'adhoc' && classType !== 'makeup') continue
+    const sessionDate = String(c.session_date || c.sessionDate || '').slice(0, 10)
+    if (sessionDate !== lessonDate) continue
+    if (breakYmds.has(lessonDate)) continue
+
+    const endM = parseTimeToMinutes(c.end_time || c.endTime)
+    if (endM == null) continue
+    const startMParsed = parseTimeToMinutes(c.start_time || c.startTime)
+    const startStr = (c.start_time || c.startTime || '').toString().trim()
+    const endStr = (c.end_time || c.endTime || '').toString().trim()
+
+    await trySendReminder({
+      classId: doc.id,
+      classData: c,
+      startStr,
+      endStr,
+      endM,
+      startMParsed,
+      logSuffix: ' (adhoc)'
+    })
   }
 
   // Rescheduled sessions that land on today (even if today is otherwise a break).

@@ -179,7 +179,6 @@ export function buildLessonSummaryRows (
     let revenue = 0
 
     if (!lessonIsMissed) {
-      const ratePerHour = getClassRatePerHour(cls)
       for (const a of lessonAtts) {
         const status = normalizeAttendanceStatus(a.status)
         const attendanceMissed = status === ATTENDANCE_STATUSES.MISSED
@@ -187,6 +186,7 @@ export function buildLessonSummaryRows (
         if (isPresentLike(a.status)) attendedCount += 1
         if (isChargeableAttendance(a.status)) {
           chargedCount += 1
+          const ratePerHour = getEffectiveRatePerHour(a, lesson, cls)
           const dur = getAttendanceDuration(a, lesson, cls)
           revenue += ratePerHour * dur
         }
@@ -278,7 +278,6 @@ export function buildPastLessonStudentRows (lesson, lessonAttendances, students,
   )
 
   const lessonIsMissed = isMissedLesson(lesson)
-  const ratePerHour = getClassRatePerHour(cls)
 
   const list = Array.isArray(lessonAttendances) ? lessonAttendances : []
   const rows = list.map((a) => {
@@ -291,6 +290,7 @@ export function buildPastLessonStudentRows (lesson, lessonAttendances, students,
       : normalizeAttendanceStatus(a.status)
     const chargeable = !missed && isChargeableAttendance(a.status)
     const durationHours = getAttendanceDuration(a, lesson, cls)
+    const ratePerHour = getEffectiveRatePerHour(a, lesson, cls)
     const feeCharged = missed ? 0 : (chargeable ? ratePerHour * durationHours : 0)
     const studentName = resolveAttendanceStudentName(a, {
       fullStudentById: studentById,

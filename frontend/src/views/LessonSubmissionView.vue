@@ -552,8 +552,16 @@ export default {
           if (qd && typeof qd === 'string' && /^\d{4}-\d{2}-\d{2}/.test(qd)) {
             formData.value.lessonDate = qd.slice(0, 10)
           } else {
-            const scheduleDate = getScheduleDayDate(data.day_of_week)
-            if (scheduleDate) formData.value.lessonDate = scheduleDate
+            const sessionDate = String(data.session_date || data.sessionDate || '').slice(0, 10)
+            const isAdhoc =
+              String(data.class_type || data.classType || '').toLowerCase() === 'adhoc' ||
+              String(data.class_type || data.classType || '').toLowerCase() === 'makeup'
+            if (isAdhoc && /^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+              formData.value.lessonDate = sessionDate
+            } else {
+              const scheduleDate = getScheduleDayDate(data.day_of_week)
+              if (scheduleDate) formData.value.lessonDate = scheduleDate
+            }
           }
           formData.value.lessonTiming = getDefaultLessonTimingFromClass(data)
           const teacherList = await api.getPublic('/api/public/teachers')

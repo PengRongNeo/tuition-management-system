@@ -947,6 +947,11 @@ export async function runPreLessonAnnouncementTick ({
       skipped++
       continue
     }
+    const classType = String(c.class_type || c.classType || '').toLowerCase()
+    if (classType === 'adhoc' || classType === 'makeup') {
+      skipped++
+      continue
+    }
     const day = c.day_of_week || c.dayOfWeek
     if (day !== targetWeekday) continue
 

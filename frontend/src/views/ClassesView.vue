@@ -7,13 +7,18 @@
           <h1>Classes</h1>
           <p>Manage class schedules and fees</p>
         </div>
-        <button type="button" @click="openCreateModal" class="btn btn-primary">
-          + Create New Class
-        </button>
+        <div class="header-actions">
+          <button type="button" class="btn btn-secondary" @click="openAdhocModal">
+            + Makeup lesson
+          </button>
+          <button type="button" @click="openCreateModal" class="btn btn-primary">
+            + Create New Class
+          </button>
+        </div>
       </header>
 
       <div v-if="loading" class="loading">Loading classes...</div>
-      <div v-else-if="classes.length === 0" class="card">
+      <div v-else-if="regularClasses.length === 0 && adhocClasses.length === 0" class="card">
         <p>No classes found. Create your first class to get started.</p>
       </div>
       <div v-else class="teacher-groups">
@@ -76,6 +81,158 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <!-- One-off makeup lessons (not recurring) -->
+      <div v-if="!loading && adhocClasses.length" class="card adhoc-section">
+        <h2 class="teacher-class-title">
+          Makeup lessons
+          <span class="teacher-class-count">{{ adhocClasses.length }}</span>
+        </h2>
+        <p class="adhoc-hint">
+          One-off lessons — appear once on the schedule and add fees/revenue. Not a repeating class.
+        </p>
+        <div class="table-wrapper">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Makeup date</th>
+                <th>Time</th>
+                <th>Subject</th>
+                <th>Teacher</th>
+                <th>Students</th>
+                <th>Type</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="classItem in adhocClasses" :key="classItem.id">
+                <td>
+                  <router-link :to="`/class/${classItem.id}`" class="class-name-link">
+                    {{ classItem.name }}
+                  </router-link>
+                </td>
+                <td>{{ formatSessionDate(classItem) }}</td>
+                <td>{{ formatAdhocTime(classItem) }}</td>
+                <td>{{ classItem.subject || '—' }}</td>
+                <td>{{ getClassTeacherName(classItem) }}</td>
+                <td>{{ classItem.studentCount || 0 }}</td>
+                <td>
+                  <span class="badge badge-success">One-off</span>
+                </td>
+                <td>
+                  <router-link :to="`/class/${classItem.id}`" class="btn btn-primary btn-sm">
+                    View
+                  </router-link>
+                  <button type="button" class="btn btn-danger btn-sm" @click="deleteClass(classItem)">
+                    Delete
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Adhoc create modal -->
+      <div
+        v-if="showAdhocModal"
+        class="modal-overlay"
+        @click.self="closeAdhocModal"
+      >
+        <div class="modal-content class-form-modal" @click.stop>
+          <h2>Create makeup lesson</h2>
+          <p class="adhoc-hint modal-adhoc-hint">
+            Adds one session to the schedule and records Present attendance with fees for the students below.
+          </p>
+          <form @submit.prevent="saveAdhocClass">
+            <div class="form-group">
+              <label for="adhoc-date">Lesson date *</label>
+              <input id="adhoc-date" v-model="adhocForm.sessionDate" type="date" required />
+            </div>
+            <div class="form-row-2">
+              <div class="form-group">
+                <label for="adhoc-start">Start time *</label>
+                <input id="adhoc-start" v-model="adhocForm.startTime" type="time" required />
+              </div>
+              <div class="form-group">
+                <label for="adhoc-end">End time *</label>
+                <input id="adhoc-end" v-model="adhocForm.endTime" type="time" required />
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="adhoc-teacher">Teacher *</label>
+              <select id="adhoc-teacher" v-model="adhocForm.mainTeacherId" required>
+                <option value="">Select teacher</option>
+                <option v-for="t in teachers" :key="t.id" :value="t.id">{{ t.name }}</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="adhoc-subject">Subject</label>
+              <input id="adhoc-subject" v-model="adhocForm.subject" type="text" placeholder="e.g. Math" />
+            </div>
+            <div class="form-group">
+              <label for="adhoc-name">Lesson name</label>
+              <input
+                id="adhoc-name"
+                v-model="adhocForm.name"
+                type="text"
+                :placeholder="adhocNamePreview"
+              />
+              <p class="schedule-hint">Defaults to “{{ adhocNamePreview }}” if left blank.</p>
+            </div>
+            <div class="form-group">
+              <label>Students &amp; rate / hour *</label>
+              <ClassStudentSearch
+                :students="allStudents"
+                :disabled-ids="adhocSelectedIdSet"
+                placeholder="Search student to add…"
+                @select="addAdhocStudent"
+              />
+              <div v-if="adhocStudents.length" class="adhoc-student-list">
+                <div
+                  v-for="row in adhocStudents"
+                  :key="row.id"
+                  class="adhoc-student-row"
+                >
+                  <div class="adhoc-student-meta">
+                    <strong>{{ row.name }}</strong>
+                    <span class="adhoc-student-level">{{ row.level || 'No level' }}</span>
+                  </div>
+                  <label class="adhoc-rate-label">
+                    $<input
+                      v-model.number="row.ratePerHour"
+                      type="number"
+                      min="0"
+                      step="1"
+                      class="adhoc-rate-input"
+                      required
+                    />
+                    /h
+                  </label>
+                  <button
+                    type="button"
+                    class="btn btn-danger btn-sm"
+                    @click="removeAdhocStudent(row.id)"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+              <p v-else class="schedule-hint">Add at least one student. Rate defaults from their level.</p>
+            </div>
+            <p v-if="adhocError" class="error">{{ adhocError }}</p>
+            <div class="form-actions">
+              <button type="button" class="btn btn-secondary" :disabled="adhocSaving" @click="closeAdhocModal">
+                Cancel
+              </button>
+              <button type="submit" class="btn btn-primary" :disabled="adhocSaving">
+                {{ adhocSaving ? 'Creating…' : 'Create makeup lesson' }}
+              </button>
+            </div>
+          </form>
         </div>
       </div>
 
@@ -339,6 +496,12 @@ import {
   getDefaultRateByLevel,
   getClassRevenuePerLesson
 } from '../constants/classForm'
+import {
+  isAdhocClass,
+  getClassSessionDate,
+  getDefaultRateForStudentLevel,
+  buildAdhocClassName
+} from '../constants/adhocClass'
 import { useAdminData } from '../composables/useAdminData'
 
 export default {
@@ -372,6 +535,18 @@ export default {
     )
     const showCreateModal = ref(false)
     const showEditModal = ref(false)
+    const showAdhocModal = ref(false)
+    const adhocSaving = ref(false)
+    const adhocError = ref('')
+    const adhocForm = ref({
+      sessionDate: '',
+      startTime: '',
+      endTime: '',
+      mainTeacherId: '',
+      subject: 'Makeup',
+      name: ''
+    })
+    const adhocStudents = ref([]) // { id, name, level, ratePerHour }
     const error = ref('')
     const formData = ref({
       stream: '',
@@ -686,9 +861,22 @@ export default {
       return 'Without Assigned Teacher'
     }
 
+    const regularClasses = computed(() =>
+      (sortedClasses.value || []).filter((c) => !isAdhocClass(c))
+    )
+    const adhocClasses = computed(() => {
+      const list = (sortedClasses.value || []).filter((c) => isAdhocClass(c))
+      return list.slice().sort((a, b) => {
+        const da = getClassSessionDate(a)
+        const db = getClassSessionDate(b)
+        if (da !== db) return db.localeCompare(da)
+        return String(a.name || '').localeCompare(String(b.name || ''))
+      })
+    })
+
     const groupedClassesByTeacher = computed(() => {
       const groups = {}
-      for (const cls of sortedClasses.value) {
+      for (const cls of regularClasses.value) {
         const name = getClassTeacherName(cls)
         if (!groups[name]) groups[name] = []
         groups[name].push(cls)
@@ -702,6 +890,120 @@ export default {
           return a.teacherName.localeCompare(b.teacherName)
         })
     })
+
+    const adhocSelectedIdSet = computed(
+      () => new Set(adhocStudents.value.map((s) => s.id))
+    )
+    const adhocNamePreview = computed(() =>
+      buildAdhocClassName(adhocStudents.value.map((s) => s.name))
+    )
+
+    const formatSessionDate = (cls) => {
+      const ymd = getClassSessionDate(cls)
+      if (!ymd) return '—'
+      const [y, m, d] = ymd.split('-').map((n) => parseInt(n, 10))
+      if (!y || !m || !d) return ymd
+      return new Date(y, m - 1, d).toLocaleDateString('en-SG', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      })
+    }
+    const formatAdhocTime = (cls) => {
+      const st = cls.start_time || cls.startTime || ''
+      const en = cls.end_time || cls.endTime || ''
+      if (st && en) return `${st}–${en}`
+      return st || en || '—'
+    }
+
+    const openAdhocModal = () => {
+      adhocForm.value = {
+        sessionDate: '',
+        startTime: '',
+        endTime: '',
+        mainTeacherId: '',
+        subject: 'Makeup',
+        name: ''
+      }
+      adhocStudents.value = []
+      adhocError.value = ''
+      showAdhocModal.value = true
+    }
+    const closeAdhocModal = () => {
+      if (adhocSaving.value) return
+      showAdhocModal.value = false
+      adhocError.value = ''
+    }
+    const addAdhocStudent = (student) => {
+      if (!student?.id) return
+      if (adhocStudents.value.some((s) => s.id === student.id)) return
+      adhocStudents.value = [
+        ...adhocStudents.value,
+        {
+          id: student.id,
+          name: student.name || '—',
+          level: student.level || '',
+          ratePerHour: getDefaultRateForStudentLevel(student.level)
+        }
+      ]
+    }
+    const removeAdhocStudent = (id) => {
+      adhocStudents.value = adhocStudents.value.filter((s) => s.id !== id)
+    }
+    const saveAdhocClass = async () => {
+      adhocError.value = ''
+      const f = adhocForm.value
+      if (!f.sessionDate) {
+        adhocError.value = 'Choose the makeup date.'
+        return
+      }
+      if (!f.startTime || !f.endTime) {
+        adhocError.value = 'Choose start and end time.'
+        return
+      }
+      if (f.startTime >= f.endTime) {
+        adhocError.value = 'End time must be after start time.'
+        return
+      }
+      if (!f.mainTeacherId) {
+        adhocError.value = 'Select a teacher.'
+        return
+      }
+      if (!adhocStudents.value.length) {
+        adhocError.value = 'Add at least one student.'
+        return
+      }
+      for (const s of adhocStudents.value) {
+        if (s.ratePerHour == null || Number.isNaN(Number(s.ratePerHour)) || Number(s.ratePerHour) < 0) {
+          adhocError.value = `Enter a valid rate for ${s.name}.`
+          return
+        }
+      }
+      const hours = calculateDurationHours(f.startTime, f.endTime)
+      adhocSaving.value = true
+      try {
+        await api.post('/api/classes/adhoc', {
+          name: String(f.name || '').trim() || undefined,
+          subject: f.subject || 'Makeup',
+          session_date: f.sessionDate,
+          start_time: f.startTime,
+          end_time: f.endTime,
+          main_teacher_id: f.mainTeacherId,
+          default_duration_hours: hours && isValidDuration(hours) ? hours : 2,
+          students: adhocStudents.value.map((s) => ({
+            student_id: s.id,
+            rate_per_hour: Number(s.ratePerHour)
+          }))
+        })
+        showAdhocModal.value = false
+        await Promise.all([refreshClasses(), refreshStudents()])
+      } catch (e) {
+        adhocError.value = e.message || 'Failed to create adhoc class'
+      } finally {
+        adhocSaving.value = false
+      }
+    }
 
     const timeRangeError = computed(() => {
       const start = formData.value.startTime
@@ -945,10 +1247,27 @@ export default {
       loading,
       classes,
       sortedClasses,
+      regularClasses,
+      adhocClasses,
       groupedClassesByTeacher,
       teachers,
       showCreateModal,
       showEditModal,
+      showAdhocModal,
+      adhocForm,
+      adhocStudents,
+      adhocSelectedIdSet,
+      adhocNamePreview,
+      adhocSaving,
+      adhocError,
+      openAdhocModal,
+      closeAdhocModal,
+      addAdhocStudent,
+      removeAdhocStudent,
+      saveAdhocClass,
+      formatSessionDate,
+      formatAdhocTime,
+      getClassTeacherName,
       formData,
       error,
       availableLevels,
@@ -1108,6 +1427,72 @@ export default {
   font-size: 0.8125rem;
   color: var(--color-text-muted, #64748b);
   margin-top: 6px;
+}
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.adhoc-section {
+  margin-top: 20px;
+}
+.adhoc-hint {
+  margin: -4px 0 12px;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+.modal-adhoc-hint {
+  margin: 0 0 16px;
+}
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.adhoc-student-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.adhoc-student-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+.adhoc-student-meta {
+  flex: 1;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.adhoc-student-level {
+  font-size: 0.8rem;
+  color: #64748b;
+}
+.adhoc-rate-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.adhoc-rate-input {
+  width: 72px;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+@media (max-width: 560px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
 }
 
 .time-range-group {
